@@ -137,6 +137,8 @@ pub struct Update {
     pub date: Option<String>,
     /// Request timeout
     pub timeout: Option<u32>,
+    /// Carried over from [`Options`] to the download, not exposed to JS.
+    pub(crate) dangerous_insecure_transport_protocol: bool,
 }
 
 impl Update {
@@ -145,6 +147,7 @@ impl Update {
             config: cargo_packager_updater::Config {
                 pubkey: self.pubkey.clone(),
                 windows: self.windows.clone().map(Into::into),
+                dangerous_insecure_transport_protocol: self.dangerous_insecure_transport_protocol,
                 ..Default::default()
             },
             body: self.body.clone(),
