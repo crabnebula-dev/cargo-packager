@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.3.0]
+
+- [`e2c8d5f`](https://www.github.com/crabnebula-dev/cargo-packager/commit/e2c8d5fb284b3eb14ccd41b6b076ca3b91f4a521) ([#531](https://www.github.com/crabnebula-dev/cargo-packager/pull/531)) Fix `dangerousInsecureTransportProtocol` only applying to `checkUpdate`: the `Update` it returns now keeps the opt-in, so `download` and `downloadAndInstall` no longer reject `http` download URLs in release builds.
+- [`1416b46`](https://www.github.com/crabnebula-dev/cargo-packager/commit/1416b468555799994bc2c612035f780777ac8da9) ([#530](https://www.github.com/crabnebula-dev/cargo-packager/pull/530)) Try the next update endpoint when one responds successfully with a body that is not valid JSON, instead of failing the update check immediately.
+- [`49f3ec1`](https://www.github.com/crabnebula-dev/cargo-packager/commit/49f3ec10a3e17871b92d0511b85012ff2f8e9993) ([#435](https://www.github.com/crabnebula-dev/cargo-packager/pull/435)) The updater now rejects an update whose signature does not contain a signed app version, or whose signed version does not match the version advertised by the update manifest, preventing downgrade attacks.
+    
+    **Breaking:** update `cargo-packager` and `cargo-packager-updater` together. Updates signed by an older `cargo-packager` or another minisign signer cannot be installed by the new updater.
+- [`0a3ea3a`](https://www.github.com/crabnebula-dev/cargo-packager/commit/0a3ea3a089363b7e77dfca238be5bbcf3f4d75f6) ([#434](https://www.github.com/crabnebula-dev/cargo-packager/pull/434)) Enforce secure transport when checking for and downloading updates. Update endpoints and download URLs must now use HTTPS in release builds; no host is exempt (not even loopback addresses). Plain `http` is allowed in debug builds to ease local development, with a warning that it will be rejected in release builds unless explicitly enabled. Redirects that downgrade from `https` to `http` are refused, and the number of followed redirects is capped. Set `Config::dangerousInsecureTransportProtocol` (or `UpdaterBuilder::dangerous_insecure_transport_protocol`) to opt back into insecure transport for trusted, isolated networks. The Node.js bindings expose this as `dangerousInsecureTransportProtocol`.
+
+### Dependencies
+
+- Upgraded to `cargo-packager-updater@0.3.0`
+
 ## \[0.2.3]
 
 - [`d861f1a`](https://www.github.com/crabnebula-dev/cargo-packager/commit/d861f1a6b1dfe585014e04234b33d49b1a895219) ([#356](https://www.github.com/crabnebula-dev/cargo-packager/pull/356)) Pull enhancements from tauri-plugin-updater.
