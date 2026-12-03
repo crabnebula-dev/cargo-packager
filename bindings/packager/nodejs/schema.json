@@ -24,8 +24,9 @@
       "default": true
     },
     "productName": {
-      "description": "The package's product name, for example \"My Awesome App\".",
+      "description": "The package's product name, for example \"My Awesome App\".\n\nIt is used in file names, so it must not contain any of the characters `/ \\ : * ? \" < > |`.",
       "type": "string",
+      "pattern": "^[^/\\\\:*?\"<>|]*$",
       "default": ""
     },
     "version": {
