@@ -32,7 +32,7 @@ export default async function run(
 
   const zipPath = await downloadElectron(electronPackageJson.version);
   const zipDir = await fs.mkdtemp(path.join(os.tmpdir(), ".packager-electron"));
-  new AdmZip(zipPath).extractAllTo(zipDir, true);
+  new AdmZip(zipPath).extractAllTo(zipDir, true, true);
 
   const platformName = os.platform();
   let resources: Resource[] = [];
