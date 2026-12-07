@@ -135,9 +135,10 @@ fn generate_pkgbuild_file(
     let sha_hash = HexDisplay(&sha512.0.finalize());
 
     writeln!(file, "sha512sums=(\"{sha_hash:x}\")")?;
+    // makepkg symlinks every source file into `srcdir`, so skip symlinks to keep them out of the package
     writeln!(
         file,
-        "package() {{\n\tcp -r \"${{srcdir}}\"/* \"${{pkgdir}}\"/\n}}"
+        "package() {{\n\tlocal f\n\tfor f in \"${{srcdir}}\"/*; do\n\t\t[[ -L \"$f\" ]] || cp -r \"$f\" \"${{pkgdir}}\"/\n\tdone\n}}"
     )?;
 
     file.flush()?;
