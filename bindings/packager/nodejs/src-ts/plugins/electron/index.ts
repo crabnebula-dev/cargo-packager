@@ -217,10 +217,9 @@ const toKebabCase = (str: string) =>
 function binaryScript(binaryName: string): string {
   return `#!/usr/bin/env sh
 
-full_path=$(realpath $0)
-bin_dir_path=$(dirname $full_path)
-usr_dir_path=$(dirname $bin_dir_path)
-echo $usr_dir_path
-$usr_dir_path/lib/${binaryName}/${binaryName}
+full_path=$(realpath "$0")
+bin_dir_path=$(dirname "$full_path")
+usr_dir_path=$(dirname "$bin_dir_path")
+exec "$usr_dir_path/lib/${binaryName}/${binaryName}" "$@"
 `;
 }
