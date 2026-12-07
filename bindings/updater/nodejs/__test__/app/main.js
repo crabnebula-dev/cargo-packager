@@ -19,6 +19,8 @@ app.whenReady().then(async () => {
       pubkey: UPDATER_PUB_KEY,
       endpoints: ["http://localhost:3007"],
       executablePath: isLinux && appimg ? appimg : undefined,
+      // Our tests use http://localhost - do not use in production
+      dangerousInsecureTransportProtocol: true,
       windows: {
         installerArgs:
           // /D sets the default installation directory ($INSTDIR),
