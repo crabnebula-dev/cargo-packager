@@ -116,16 +116,28 @@ fn parse_log_level(verbose: u8) -> tracing::Level {
 #[cfg_attr(doc_cfg, doc(cfg(feature = "cli")))]
 pub fn init_tracing_subscriber(verbosity: u8) {
     let level = parse_log_level(verbosity);
+    let level_reduced = parse_log_level(verbosity.saturating_sub(1));
 
     let debug = level == tracing::Level::DEBUG;
     let tracing = level == tracing::Level::TRACE;
+
+    let filter = tracing_subscriber::EnvFilter::default()
+        .add_directive(level.into())
+        // Handlebars' debug logs are a bit spammy and rarely helpful
+        .add_directive(
+            "handlebars=error"
+                .parse()
+                .unwrap(),
+        )
+        // `ureq_proto` logs out every network packets at trace level
+        .add_directive(format!("ureq_proto={}", level_reduced.as_str()).parse().unwrap());
 
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
         .with_target(debug)
         .with_line_number(tracing)
         .with_file(tracing)
-        .with_max_level(level);
+        .with_env_filter(filter);
 
     let formatter = tracing_subscriber::fmt::format()
         .compact()
