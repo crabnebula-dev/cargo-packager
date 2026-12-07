@@ -76,7 +76,8 @@ fn generate_pkgbuild_file(
         writeln!(file, "# Maintainer: {}", authors.join(", "))?;
     }
     writeln!(file, "pkgname={}", AsKebabCase(&config.product_name))?;
-    writeln!(file, "pkgver={}", config.version)?;
+    // Arch pkgver cannot contain hyphens
+    writeln!(file, "pkgver={}", config.version.replace('-', "_"))?;
     writeln!(file, "pkgrel=1")?;
     writeln!(file, "epoch=")?;
     writeln!(
