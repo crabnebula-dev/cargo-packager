@@ -32,9 +32,9 @@ cp {{this}} usr/bin
 cp "{{packager_tools_path}}/AppRun-${ARCH}" AppRun
 
 cp "{{icon_path}}" .DirIcon
-ln -sf "{{icon_path}}" "{{app_name}}.png"
+ln -sf "{{icon_path}}" "{{main_binary_name}}.png"
 
-ln -sf "usr/share/applications/{{app_name}}.desktop" "{{app_name}}.desktop"
+ln -sf "usr/share/applications/{{main_binary_name}}.desktop" "{{main_binary_name}}.desktop"
 
 cd ..
 

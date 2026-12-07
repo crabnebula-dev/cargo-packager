@@ -158,6 +158,8 @@ export interface Config {
   enabled?: boolean;
   /**
    * The package's product name, for example "My Awesome App".
+   *
+   * It is used in file names, so it must not contain any of the characters `/ \ : * ? " < > |`.
    */
   productName?: string;
   /**

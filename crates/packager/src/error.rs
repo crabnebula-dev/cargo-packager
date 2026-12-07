@@ -231,6 +231,9 @@ pub enum Error {
     /// The version to embed in a signature contains a tab or newline.
     #[error("the app version {0:?} cannot be signed because it contains a tab or newline")]
     InvalidSigningVersion(String),
+    /// The product name contains characters that are not allowed in file names.
+    #[error("the product name {0:?} must not contain any of the characters / \\ : * ? \" < > |")]
+    InvalidProductName(String),
     /// Failed to extract external binary filename
     #[error("Failed to extract filename from {0}")]
     FailedToExtractFilename(PathBuf),
