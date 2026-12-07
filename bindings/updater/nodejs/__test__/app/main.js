@@ -3,12 +3,12 @@ const { join } = require("node:path");
 const { checkUpdate } = require("@crabnebula/updater");
 
 const UPDATER_PUB_KEY =
-  "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQ2Njc0OTE5Mzk2Q0ExODkKUldTSm9XdzVHVWxuUmtJdjB4RnRXZGVqR3NQaU5SVitoTk1qNFFWQ3pjL2hZWFVDOFNrcEVvVlcK";
+  "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDI4MkFDQ0QxMjk4OEE3RTEKUldUaHA0Z3AwY3dxS0o2TUR2WHVPN0hxMnYyV2Z0YXhIbzZkQzh4WFlRZWdZUUwwbXlsUGpycDQK";
 
 const CURRENT_VERSION = "{{version}}";
 
 app.whenReady().then(async () => {
-  console.log(CURRENT_VERSION);
+  console.log(`RUNNING VERSION: ${CURRENT_VERSION}`);
 
   const updaterFormat = process.env["UPDATER_FORMAT"];
   const appimg = process.env["APPIMAGE"];
@@ -19,6 +19,8 @@ app.whenReady().then(async () => {
       pubkey: UPDATER_PUB_KEY,
       endpoints: ["http://localhost:3007"],
       executablePath: isLinux && appimg ? appimg : undefined,
+      // Our tests use http://localhost - do not use in production
+      dangerousInsecureTransportProtocol: true,
       windows: {
         installerArgs:
           // /D sets the default installation directory ($INSTDIR),

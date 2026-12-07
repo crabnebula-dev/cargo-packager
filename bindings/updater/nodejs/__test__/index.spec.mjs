@@ -11,6 +11,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const isWin = process.platform === "win32";
 const isMac = process.platform === "darwin";
+const isLinux = process.platform === "linux";
 
 test("it updates correctly", async (t) => {
   const UPDATER_PRIVATE_KEY = await fs.readFile(
@@ -45,7 +46,7 @@ test("it updates correctly", async (t) => {
       );
     } catch (e) {
       console.error("failed to package app");
-      console.error(e);
+      throw e;
     } finally {
       const content = await fs.readFile("main.js", {
         encoding: "utf8",
@@ -116,6 +117,7 @@ test("it updates correctly", async (t) => {
           .sendFile(path.join(__dirname, "app", updatePackagePath));
       })
       .listen(3007);
+    t.teardown(() => server.close());
 
     // bundle initial app version
     await buildApp("0.1.0", [format]);
@@ -160,14 +162,10 @@ test("it updates correctly", async (t) => {
           ? "ElectronApp.app/Contents/MacOS/ElectronApp"
           : `ElectronApp_0.1.0_x86_64.AppImage`,
     );
-
-    // save the current creation time
-    const stats = await fs.stat(app);
-    const ctime1 = stats.birthtime;
-
     // run initial app
     try {
-      await execa(app, {
+      // TODO: AppRun should configure this
+      await execa(app, isLinux ? ["--no-sandbox"] : [], {
         stdio: "inherit",
         // This is read by the updater app test
         env: {
@@ -176,10 +174,11 @@ test("it updates correctly", async (t) => {
       });
     } catch (e) {
       console.error(`failed to start initial app: ${e}`);
+      throw e;
     }
 
     // the test app is electron which is huge in size
-    // and the installation takes a who;e
+    // and the installation takes a while
     // so wait 30 secs to make sure the installer has finished
     await sleep(30000);
 
@@ -188,33 +187,35 @@ test("it updates correctly", async (t) => {
     // and we can't use it while the updater is installing it
     let counter = 0;
     while (true) {
-      // check if the main binary creation time has changed since `ctime1`
-      const stats = await fs.stat(app);
-      if (ctime1 !== stats.birthtime) {
-        try {
-          const { stdout, stderr } = await execa(app);
+      try {
+        const { stdout, stderr } = await execa(
+          app,
+          isLinux ? ["--no-sandbox"] : [],
+        );
 
-          const lines = stdout.split(isWin ? "\r\n" : "\n");
-          const version = lines.filter((l) => l)[0];
+        const prefix = "RUNNING VERSION:";
+        const version = stdout
+          .split(/\r?\n/)
+          .find((line) => line.startsWith(prefix))
+          ?.slice(prefix.length)
+          .trim();
 
-          if (version === "1.0.0") {
-            console.log(`app is updated, new version: ${version}`);
-            break;
-          }
-
-          console.log(`unexpected output (stdout): ${stdout}`);
-          console.log(`stderr: ${stderr}`);
-        } catch (e) {
-          console.error(`failed to check if app was updated: ${e}`);
+        if (version === "1.0.0") {
+          console.log(`app is updated, new version: ${version}`);
+          break;
         }
+
+        console.log(`unexpected output (stdout): ${stdout}`);
+        console.log(`stderr: ${stderr}`);
+      } catch (e) {
+        console.error(`failed to check if app was updated: ${e}`);
       }
 
       counter += 1;
       if (counter == 10) {
-        console.error(
-          "updater test timedout and couldn't verify the update has happened",
+        throw new Error(
+          "updater test timed out and couldn't verify the update has happened",
         );
-        break;
       }
 
       await sleep(5000);
