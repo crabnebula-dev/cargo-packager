@@ -61,9 +61,9 @@ test("it updates correctly", async (t) => {
 
   const generatedPackages = isWin
     ? [
-        ["nsis", path.join("dist", `ElectronApp_1.0.0_x64-setup.exe`)],
-        ["wix", path.join("dist", `ElectronApp_1.0.0_x64_en-US.msi`)],
-      ]
+      ["nsis", path.join("dist", `ElectronApp_1.0.0_x64-setup.exe`)],
+      ["wix", path.join("dist", `ElectronApp_1.0.0_x64_en-US.msi`)],
+    ]
     : isMac
       ? [["app", path.join("dist", "ElectronApp.app.tar.gz")]]
       : [["appimage", path.join("dist", `electron-app_1.0.0_x86_64.AppImage`)]];
@@ -93,13 +93,12 @@ test("it updates correctly", async (t) => {
     const server = new App()
       .get("/", (_, res) => {
         const platforms = {};
-        const target = `${isWin ? "windows" : isMac ? "macos" : "linux"}-${
-          process.arch === "x64"
+        const target = `${isWin ? "windows" : isMac ? "macos" : "linux"}-${process.arch === "x64"
             ? "x86_64"
             : process.arch === "arm64"
               ? "aarch64"
               : "i686"
-        }`;
+          }`;
         platforms[target] = {
           signature,
           url: "http://localhost:3007/download",
@@ -148,8 +147,7 @@ test("it updates correctly", async (t) => {
         installerArg,
         "-Wait",
         "-ArgumentList",
-        `${isNsis ? "/P" : "/passive"}, ${
-          isNsis ? "/D" : "INSTALLDIR"
+        `${isNsis ? "/P" : "/passive"}, ${isNsis ? "/D" : "INSTALLDIR"
         }=${installDir}`,
       ]);
     }
@@ -162,9 +160,14 @@ test("it updates correctly", async (t) => {
           ? "ElectronApp.app/Contents/MacOS/ElectronApp"
           : `electron-app_0.1.0_x86_64.AppImage`,
     );
+    // The macOS binary shows a birthtime of 1980 so we check the Info.plist instead
+    const appToStat = isMac ? path.join(
+      "dist",
+      "ElectronApp.app/Contents/Info.plist"
+    ) : app;
 
     // save the current creation time
-    const stats = await fs.stat(app);
+    const stats = await fs.stat(appToStat);
     const ctime1 = stats.birthtimeMs;
 
     // run initial app
@@ -193,7 +196,7 @@ test("it updates correctly", async (t) => {
     let counter = 0;
     while (true) {
       // check if the main binary creation time has changed since `ctime1`
-      const stats = await fs.stat(app);
+      const stats = await fs.stat(appToStat);
       if (ctime1 !== stats.birthtimeMs) {
         try {
           const { stdout, stderr } = await execa(
