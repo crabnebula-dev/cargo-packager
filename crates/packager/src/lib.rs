@@ -124,13 +124,13 @@ pub fn init_tracing_subscriber(verbosity: u8) {
     let filter = tracing_subscriber::EnvFilter::default()
         .add_directive(level.into())
         // Handlebars' debug logs are a bit spammy and rarely helpful
+        .add_directive("handlebars=error".parse().unwrap())
+        // `ureq_proto` logs out every network packets at trace level
         .add_directive(
-            "handlebars=error"
+            format!("ureq_proto={}", level_reduced.as_str())
                 .parse()
                 .unwrap(),
-        )
-        // `ureq_proto` logs out every network packets at trace level
-        .add_directive(format!("ureq_proto={}", level_reduced.as_str()).parse().unwrap());
+        );
 
     let subscriber = tracing_subscriber::fmt()
         .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
