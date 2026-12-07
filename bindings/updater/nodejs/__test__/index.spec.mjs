@@ -181,7 +181,7 @@ test("it updates correctly", async (t) => {
     }
 
     // the test app is electron which is huge in size
-    // and the installation takes a who;e
+    // and the installation takes a while
     // so wait 30 secs to make sure the installer has finished
     await sleep(30000);
 
