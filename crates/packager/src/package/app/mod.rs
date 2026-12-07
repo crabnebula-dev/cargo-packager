@@ -190,7 +190,7 @@ fn create_info_plist(
     bundle_icon_file: Option<PathBuf>,
     config: &Config,
 ) -> crate::Result<()> {
-    let format = time::format_description::parse("[year][month][day].[hour][minute][second]")
+    let format = time::format_description::parse_borrowed::<2>("[year][month][day].[hour][minute][second]")
         .map_err(time::error::Error::from)?;
     let build_number = time::OffsetDateTime::now_utc()
         .format(&format)
