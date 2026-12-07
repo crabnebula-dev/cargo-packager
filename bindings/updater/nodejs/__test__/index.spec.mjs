@@ -11,6 +11,7 @@ const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const __dirname = fileURLToPath(new URL(".", import.meta.url));
 const isWin = process.platform === "win32";
 const isMac = process.platform === "darwin";
+const isLinux = process.platform === "linux";
 
 test("it updates correctly", async (t) => {
   const UPDATER_PRIVATE_KEY = await fs.readFile(
@@ -166,7 +167,8 @@ test("it updates correctly", async (t) => {
 
     // run initial app
     try {
-      await execa(app, {
+      // TODO: AppRun should configure this
+      await execa(app, isLinux ? ["--no-sandbox"] : [], {
         stdio: "inherit",
         // This is read by the updater app test
         env: {
@@ -192,7 +194,7 @@ test("it updates correctly", async (t) => {
       const stats = await fs.stat(app);
       if (ctime1 !== stats.birthtimeMs) {
         try {
-          const { stdout, stderr } = await execa(app);
+          const { stdout, stderr } = await execa(app, isLinux ? ["--no-sandbox"] : undefined);
 
           const lines = stdout.split(isWin ? "\r\n" : "\n");
           const version = lines.filter((l) => l)[0];
