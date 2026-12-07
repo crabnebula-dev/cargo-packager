@@ -1627,7 +1627,10 @@ pub struct Config {
     #[serde(default = "default_true")]
     pub(crate) enabled: bool,
     /// The package's product name, for example "My Awesome App".
+    ///
+    /// It is used in file names, so it must not contain any of the characters `/ \ : * ? " < > |`.
     #[serde(default, alias = "product-name", alias = "product_name")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = r#"^[^/\\:*?"<>|]*$"#)))]
     pub product_name: String,
     /// The package's version.
     #[serde(default)]
