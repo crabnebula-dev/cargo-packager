@@ -162,16 +162,6 @@ test("it updates correctly", async (t) => {
           ? "ElectronApp.app/Contents/MacOS/ElectronApp"
           : `electron-app_0.1.0_x86_64.AppImage`,
     );
-    // The macOS binary shows a birthtime of 1980 so we check the Info.plist instead
-    const appToStat = isMac
-      ? path.join("dist", "ElectronApp.app/Contents/Info.plist")
-      : app;
-
-    // save the current creation time
-    const stats = await fs.stat(appToStat);
-    const ctime1 = stats.birthtimeMs;
-    console.log("Initial birthtimeMs:", stats.birthtimeMs);
-
     // run initial app
     try {
       // TODO: AppRun should configure this
@@ -197,29 +187,28 @@ test("it updates correctly", async (t) => {
     // and we can't use it while the updater is installing it
     let counter = 0;
     while (true) {
-      // check if the main binary creation time has changed since `ctime1`
-      const stats = await fs.stat(appToStat);
-      console.log("New birthtimeMs:", stats.birthtimeMs);
-      if (ctime1 !== stats.birthtimeMs) {
-        try {
-          const { stdout, stderr } = await execa(
-            app,
-            isLinux ? ["--no-sandbox"] : undefined,
-          );
+      try {
+        const { stdout, stderr } = await execa(
+          app,
+          isLinux ? ["--no-sandbox"] : [],
+        );
 
-          const lines = stdout.split(isWin ? "\r\n" : "\n");
-          const version = lines.filter((l) => l)[0];
+        const prefix = "RUNNING VERSION:";
+        const version = stdout
+          .split(/\r?\n/)
+          .find((line) => line.startsWith(prefix))
+          ?.slice(prefix.length)
+          .trim();
 
-          if (version === "1.0.0") {
-            console.log(`app is updated, new version: ${version}`);
-            break;
-          }
-
-          console.log(`unexpected output (stdout): ${stdout}`);
-          console.log(`stderr: ${stderr}`);
-        } catch (e) {
-          console.error(`failed to check if app was updated: ${e}`);
+        if (version === "1.0.0") {
+          console.log(`app is updated, new version: ${version}`);
+          break;
         }
+
+        console.log(`unexpected output (stdout): ${stdout}`);
+        console.log(`stderr: ${stderr}`);
+      } catch (e) {
+        console.error(`failed to check if app was updated: ${e}`);
       }
 
       counter += 1;

@@ -8,7 +8,7 @@ const UPDATER_PUB_KEY =
 const CURRENT_VERSION = "{{version}}";
 
 app.whenReady().then(async () => {
-  console.log(CURRENT_VERSION);
+  console.log(`RUNNING VERSION: ${CURRENT_VERSION}`);
 
   const updaterFormat = process.env["UPDATER_FORMAT"];
   const appimg = process.env["APPIMAGE"];
