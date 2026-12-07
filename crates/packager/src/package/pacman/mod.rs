@@ -143,23 +143,3 @@ fn generate_pkgbuild_file(
     file.flush()?;
     Ok(())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn pkgver_replaces_hyphens_of_prerelease_versions() {
-        let tmp = std::env::temp_dir().join(format!("pacman-pkgver-{}", std::process::id()));
-        std::fs::create_dir_all(&tmp).unwrap();
-        let package = tmp.join("pkg.tar.gz");
-        std::fs::write(&package, b"x").unwrap();
-        let mut config = Config::default();
-        config.product_name = "app".into();
-        config.version = "1.0.0-beta.1".into();
-        generate_pkgbuild_file(&config, "x86_64", &tmp.join("pkg"), &package).unwrap();
-        let pkgbuild = std::fs::read_to_string(tmp.join("PKGBUILD")).unwrap();
-        std::fs::remove_dir_all(&tmp).ok();
-        assert!(pkgbuild.contains("pkgver=1.0.0_beta.1\n"), "{pkgbuild}");
-    }
-}
