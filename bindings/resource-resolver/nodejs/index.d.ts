@@ -6,18 +6,17 @@
 /** Types of supported packages by [`@crabnebula/packager`](https://www.npmjs.com/package/@crabnebula/packager) */
 export const enum PackageFormat {
   /** The macOS application bundle (.app). */
-  App = 'App',
+  App = "App",
   /** The macOS DMG package (.dmg). */
-  Dmg = 'Dmg',
+  Dmg = "Dmg",
   /** The Microsoft Software Installer (.msi) through WiX Toolset. */
-  Wix = 'Wix',
+  Wix = "Wix",
   /** The NSIS installer (.exe). */
-  Nsis = 'Nsis',
+  Nsis = "Nsis",
   /** The Linux Debian package (.deb). */
-  Deb = 'Deb',
+  Deb = "Deb",
   /** The Linux AppImage package (.AppImage). */
-  AppImage = 'AppImage'
+  AppImage = "AppImage",
 }
 /** Retrieve the resource path of your app, packaged with cargo packager. */
-export declare function resourcesDir(packageFormat: PackageFormat): string
-
+export declare function resourcesDir(packageFormat: PackageFormat): string;

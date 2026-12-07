@@ -170,6 +170,7 @@ test("it updates correctly", async (t) => {
     // save the current creation time
     const stats = await fs.stat(appToStat);
     const ctime1 = stats.birthtimeMs;
+    console.log("Initial birthtimeMs:", stats.birthtimeMs);
 
     // run initial app
     try {
@@ -198,6 +199,7 @@ test("it updates correctly", async (t) => {
     while (true) {
       // check if the main binary creation time has changed since `ctime1`
       const stats = await fs.stat(appToStat);
+      console.log("New birthtimeMs:", stats.birthtimeMs);
       if (ctime1 !== stats.birthtimeMs) {
         try {
           const { stdout, stderr } = await execa(
