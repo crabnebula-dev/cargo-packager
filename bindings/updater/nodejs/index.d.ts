@@ -36,7 +36,7 @@ export interface Options {
   /** Request timeout in milliseconds. */
   timeout?: number
   /**
-   * Allow insecure (plain `http`) update transport in release builds. Dangerous.
+   * Allow insecure (plain `http`) update transport in **release** builds. **Dangerous.**
    *
    * No host is exempt — not even loopback. `http` is allowed in debug builds (with a warning)
    * regardless of this option. Defaults to `false`.
@@ -54,7 +54,7 @@ export const enum UpdateFormat {
   /** The macOS application bundle (.app). */
   App = 3
 }
-export function checkUpdate(currentVersion: string, options: Options): Promise<Update | null>
+export declare function checkUpdate(currentVersion: string, options: Options): Promise<Update | null>
 export class Update {
   /** Signing public key */
   pubkey: string

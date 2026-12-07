@@ -5,7 +5,6 @@ import path from "path";
 import os from "os";
 import { download as downloadElectron } from "@electron/get";
 import { Pruner, isModule, normalizePath } from "./prune";
-import AdmZip from "adm-zip";
 
 export default async function run(
   appPath: string,
@@ -32,7 +31,9 @@ export default async function run(
 
   const zipPath = await downloadElectron(electronPackageJson.version);
   const zipDir = await fs.mkdtemp(path.join(os.tmpdir(), ".packager-electron"));
-  new AdmZip(zipPath).extractAllTo(zipDir, true);
+  const { default: extractZip } =
+    await import("@electron-internal/extract-zip");
+  await extractZip(zipPath, { dir: zipDir });
 
   const platformName = os.platform();
   let resources: Resource[] = [];
@@ -216,10 +217,9 @@ const toKebabCase = (str: string) =>
 function binaryScript(binaryName: string): string {
   return `#!/usr/bin/env sh
 
-full_path=$(realpath $0)
-bin_dir_path=$(dirname $full_path)
-usr_dir_path=$(dirname $bin_dir_path)
-echo $usr_dir_path
-$usr_dir_path/lib/${binaryName}/${binaryName}
+full_path=$(realpath "$0")
+bin_dir_path=$(dirname "$full_path")
+usr_dir_path=$(dirname "$bin_dir_path")
+exec "$usr_dir_path/lib/${binaryName}/${binaryName}" "$@"
 `;
 }
