@@ -95,25 +95,25 @@ fn generate_pkgbuild_file(
         .pacman()
         .and_then(|d| d.depends.as_ref())
         .map_or_else(|| Ok(Vec::new()), |d| d.to_list())?;
-    writeln!(file, "depends=({})", dependencies.join(" \n"))?;
+    writeln!(file, "depends=({})", format_pkgbuild_array(&dependencies))?;
 
     let provides = config
         .pacman()
         .and_then(|d| d.provides.clone())
         .unwrap_or_default();
-    writeln!(file, "provides=({})", provides.join(" \n"))?;
+    writeln!(file, "provides=({})", format_pkgbuild_array(&provides))?;
 
     let conflicts = config
         .pacman()
         .and_then(|d| d.conflicts.clone())
         .unwrap_or_default();
-    writeln!(file, "conflicts=({})", conflicts.join(" \n"))?;
+    writeln!(file, "conflicts=({})", format_pkgbuild_array(&conflicts))?;
 
     let replaces = config
         .pacman()
         .and_then(|d| d.replaces.clone())
         .unwrap_or_default();
-    writeln!(file, "replaces=({})", replaces.join(" \n"))?;
+    writeln!(file, "replaces=({})", format_pkgbuild_array(&replaces))?;
 
     writeln!(file, "options=(!lto)")?;
     let source = config
@@ -142,4 +142,151 @@ fn generate_pkgbuild_file(
 
     file.flush()?;
     Ok(())
+}
+
+fn format_pkgbuild_array(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|item| {
+            let trimmed = item.trim();
+            if trimmed.len() >= 2
+                && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))
+                    || (trimmed.starts_with('"') && trimmed.ends_with('"')))
+            {
+                trimmed.to_string()
+            } else {
+                format!("'{}'", item.replace('\'', r"'\''"))
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::{Dependencies, PacmanConfig};
+    use std::process::Command;
+
+    #[test]
+    fn generate_pkgbuild_quotes_versioned_array_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg_path = dir.path().join("my-app_1.0.0_x86_64.tar.gz");
+        fs::write(&pkg_path, b"dummy archive").unwrap();
+        let pkgbuild_path = dir.path().join("PKGBUILD");
+
+        let mut config = Config::default();
+        config.product_name = "My App".into();
+        config.version = "1.0.0".into();
+        config.pacman = Some(PacmanConfig {
+            depends: Some(Dependencies::List(vec![
+                "glibc>=2.38".into(),
+                "zlib".into(),
+            ])),
+            provides: Some(vec!["my-app=1.0".into()]),
+            conflicts: Some(vec!["my-app-old<2.0".into()]),
+            replaces: Some(vec!["legacy-app<=1.0".into()]),
+            ..Default::default()
+        });
+
+        generate_pkgbuild_file(&config, "x86_64", &pkgbuild_path, &pkg_path).unwrap();
+
+        let content = fs::read_to_string(&pkgbuild_path).unwrap();
+        assert!(
+            content.contains("depends=('glibc>=2.38' 'zlib')"),
+            "unexpected depends in PKGBUILD:\n{content}"
+        );
+        assert!(
+            content.contains("provides=('my-app=1.0')"),
+            "unexpected provides in PKGBUILD:\n{content}"
+        );
+        assert!(
+            content.contains("conflicts=('my-app-old<2.0')"),
+            "unexpected conflicts in PKGBUILD:\n{content}"
+        );
+        assert!(
+            content.contains("replaces=('legacy-app<=1.0')"),
+            "unexpected replaces in PKGBUILD:\n{content}"
+        );
+
+        let status = Command::new("bash")
+            .arg("-n")
+            .arg(&pkgbuild_path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "bash -n failed on PKGBUILD:\n{content}");
+    }
+
+    #[test]
+    fn generate_pkgbuild_empty_arrays() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg_path = dir.path().join("my-app_1.0.0_x86_64.tar.gz");
+        fs::write(&pkg_path, b"dummy archive").unwrap();
+        let pkgbuild_path = dir.path().join("PKGBUILD");
+
+        let mut config = Config::default();
+        config.product_name = "My App".into();
+        config.version = "1.0.0".into();
+
+        generate_pkgbuild_file(&config, "x86_64", &pkgbuild_path, &pkg_path).unwrap();
+
+        let content = fs::read_to_string(&pkgbuild_path).unwrap();
+        assert!(content.contains("depends=()"));
+        assert!(content.contains("provides=()"));
+        assert!(content.contains("conflicts=()"));
+        assert!(content.contains("replaces=()"));
+    }
+
+    #[test]
+    fn generate_pkgbuild_preserves_already_quoted_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg_path = dir.path().join("my-app_1.0.0_x86_64.tar.gz");
+        fs::write(&pkg_path, b"dummy archive").unwrap();
+        let pkgbuild_path = dir.path().join("PKGBUILD");
+
+        let mut config = Config::default();
+        config.product_name = "My App".into();
+        config.version = "1.0.0".into();
+        config.pacman = Some(PacmanConfig {
+            depends: Some(Dependencies::List(vec![
+                "'glibc>=2.38'".into(),
+                "\"openssl>=3.0\"".into(),
+                "zlib>=1.2".into(),
+            ])),
+            ..Default::default()
+        });
+
+        generate_pkgbuild_file(&config, "x86_64", &pkgbuild_path, &pkg_path).unwrap();
+
+        let content = fs::read_to_string(&pkgbuild_path).unwrap();
+        assert!(
+            content.contains("depends=('glibc>=2.38' \"openssl>=3.0\" 'zlib>=1.2')"),
+            "unexpected depends in PKGBUILD:\n{content}"
+        );
+
+        let status = Command::new("bash")
+            .arg("-n")
+            .arg(&pkgbuild_path)
+            .status()
+            .unwrap();
+        assert!(status.success(), "bash -n failed on PKGBUILD:\n{content}");
+
+        let output = Command::new("bash")
+            .arg("-c")
+            .arg("source \"$1\" && printf '%s\\n' \"${depends[@]}\"")
+            .arg("_")
+            .arg(&pkgbuild_path)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "bash source failed:\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let parsed: Vec<&str> = std::str::from_utf8(&output.stdout)
+            .unwrap()
+            .lines()
+            .collect();
+        assert_eq!(parsed, vec!["glibc>=2.38", "openssl>=3.0", "zlib>=1.2"]);
+    }
 }
