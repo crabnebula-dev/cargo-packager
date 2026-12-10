@@ -235,6 +235,26 @@ fn load_configs_from_cargo_workspace(cli: &super::Cli) -> Result<Vec<(Option<Pat
     Ok(configs)
 }
 
+/// Load every discovered `Packager.toml` / `packager.json`.
+///
+/// The search is `**/packager.{toml,json}`, which can match files that are not
+/// ours. A bad file is warned about and skipped so it does not hide another config.
+fn load_config_files(paths: Vec<PathBuf>) -> Vec<(Option<PathBuf>, Config)> {
+    let mut configs = Vec::new();
+    for path in paths {
+        match parse_config_file(&path) {
+            Ok(parsed) => configs.extend(parsed),
+            Err(error) => {
+                tracing::warn!(
+                    "Ignoring invalid configuration file {}: {error}",
+                    path.display()
+                );
+            }
+        }
+    }
+    configs
+}
+
 pub fn detect_configs(cli: &super::Cli) -> Result<Vec<(Option<PathBuf>, Config)>> {
     let configs = match &cli.config {
         // if a raw json object
@@ -251,11 +271,7 @@ pub fn detect_configs(cli: &super::Cli) -> Result<Vec<(Option<PathBuf>, Config)>
         Some(c) => parse_config_file(c)?,
         // fallback to config files and cargo workspaces configs
         _ => {
-            let config_files = find_config_files()?
-                .into_iter()
-                .filter_map(|c| parse_config_file(c).ok())
-                .collect::<Vec<_>>()
-                .concat();
+            let config_files = load_config_files(find_config_files()?);
 
             let cargo_configs = load_configs_from_cargo_workspace(cli)?;
 
@@ -381,5 +397,60 @@ mod tests {
             assert!(out_dir.ends_with(expected), "{profile}: {out_dir:?}");
             assert_eq!(configs[0].1.binaries_dir.as_ref(), Some(out_dir));
         }
+    }
+
+    #[test]
+    fn invalid_config_files_are_warned_and_skipped() {
+        let dir = tempfile::tempdir().unwrap();
+        let broken_toml = dir.path().join("Packager.toml");
+        fs::write(&broken_toml, "product_name = [\n").unwrap();
+        let broken_json = dir.path().join("packager.json");
+        fs::write(&broken_json, r#"{"notARealField":true}"#).unwrap();
+        let valid_toml = dir.path().join("app").join("Packager.toml");
+        fs::create_dir(valid_toml.parent().unwrap()).unwrap();
+        fs::write(&valid_toml, "product_name = \"Kept\"\n").unwrap();
+
+        let log_path = dir.path().join("warnings.log");
+        let log_file = fs::File::create(&log_path).unwrap();
+        let subscriber = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::WARN)
+            .with_ansi(false)
+            .without_time()
+            .with_target(false)
+            .with_writer(std::sync::Mutex::new(log_file))
+            .finish();
+
+        let configs = tracing::subscriber::with_default(subscriber, || {
+            load_config_files(vec![
+                broken_toml.clone(),
+                broken_json.clone(),
+                valid_toml.clone(),
+            ])
+        });
+
+        let logged = fs::read_to_string(&log_path).unwrap();
+        assert!(
+            logged.contains(&broken_toml.display().to_string()),
+            "{logged}"
+        );
+        assert!(
+            logged.contains(&broken_json.display().to_string()),
+            "{logged}"
+        );
+        assert!(
+            !logged.contains(&valid_toml.display().to_string()),
+            "{logged}"
+        );
+        assert!(logged.contains("TOML parse error"), "{logged}");
+        assert!(logged.contains("unknown field"), "{logged}");
+        assert_eq!(
+            logged
+                .matches("Ignoring invalid configuration file")
+                .count(),
+            2,
+            "{logged}"
+        );
+        assert_eq!(configs.len(), 1);
+        assert_eq!(configs[0].1.product_name, "Kept");
     }
 }
