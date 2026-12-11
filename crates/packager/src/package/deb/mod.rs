@@ -297,12 +297,24 @@ fn package_name(config: &Config) -> String {
         .unwrap_or_else(|| AsKebabCase(&config.product_name).to_string())
 }
 
-/// Converts a semver version to a debian one, where `~` marks a pre-release
-/// so that `1.0.0~beta.1` sorts before `1.0.0`.
+/// Converts a semver version to a Debian one.
+///
+/// `~` marks a pre-release so that `1.0.0~beta.1` sorts before `1.0.0`.
+/// Hyphens inside the pre-release or build metadata become dots, because
+/// dpkg reads a hyphen as the start of the Debian revision.
 fn debian_version(version: &str) -> String {
-    match version.find(['-', '+']) {
-        Some(i) if version[i..].starts_with('-') => {
-            format!("{}~{}", &version[..i], &version[i + 1..])
+    match semver::Version::parse(version) {
+        Ok(v) if !v.pre.is_empty() || !v.build.is_empty() => {
+            let mut deb_ver = format!("{}.{}.{}", v.major, v.minor, v.patch);
+            if !v.pre.is_empty() {
+                deb_ver.push('~');
+                deb_ver.push_str(&v.pre.as_str().replace('-', "."));
+            }
+            if !v.build.is_empty() {
+                deb_ver.push('+');
+                deb_ver.push_str(&v.build.as_str().replace('-', "."));
+            }
+            deb_ver
         }
         _ => version.to_string(),
     }
@@ -529,8 +541,9 @@ mod tests {
         for (version, expected) in [
             ("1.0.0", "1.0.0"),
             ("1.0.0-beta.1", "1.0.0~beta.1"),
-            ("1.0.0-rc-1+build.5", "1.0.0~rc-1+build.5"),
-            ("1.0.0+build-5", "1.0.0+build-5"),
+            ("1.0.0-rc-1+build.5", "1.0.0~rc.1+build.5"),
+            ("1.0.0+build-5", "1.0.0+build.5"),
+            ("1.0-beta", "1.0-beta"),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let mut config = Config::default();
