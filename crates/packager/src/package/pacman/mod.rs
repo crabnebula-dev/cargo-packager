@@ -144,20 +144,15 @@ fn generate_pkgbuild_file(
     Ok(())
 }
 
+/// Quotes a value as a literal bash string, matching tauri-bundler's `quote`.
+fn quote(value: &str) -> String {
+    format!("'{}'", value.replace('\'', r"'\''"))
+}
+
 fn format_pkgbuild_array(items: &[String]) -> String {
     items
         .iter()
-        .map(|item| {
-            let trimmed = item.trim();
-            if trimmed.len() >= 2
-                && ((trimmed.starts_with('\'') && trimmed.ends_with('\''))
-                    || (trimmed.starts_with('"') && trimmed.ends_with('"')))
-            {
-                trimmed.to_string()
-            } else {
-                format!("'{}'", item.replace('\'', r"'\''"))
-            }
-        })
+        .map(|item| quote(item))
         .collect::<Vec<_>>()
         .join(" ")
 }
@@ -238,7 +233,7 @@ mod tests {
     }
 
     #[test]
-    fn generate_pkgbuild_preserves_already_quoted_entries() {
+    fn generate_pkgbuild_quotes_every_array_entry() {
         let dir = tempfile::tempdir().unwrap();
         let pkg_path = dir.path().join("my-app_1.0.0_x86_64.tar.gz");
         fs::write(&pkg_path, b"dummy archive").unwrap();
@@ -252,6 +247,7 @@ mod tests {
                 "'glibc>=2.38'".into(),
                 "\"openssl>=3.0\"".into(),
                 "zlib>=1.2".into(),
+                "it's".into(),
             ])),
             ..Default::default()
         });
@@ -260,7 +256,9 @@ mod tests {
 
         let content = fs::read_to_string(&pkgbuild_path).unwrap();
         assert!(
-            content.contains("depends=('glibc>=2.38' \"openssl>=3.0\" 'zlib>=1.2')"),
+            content.contains(
+                "depends=(''\\''glibc>=2.38'\\''' '\"openssl>=3.0\"' 'zlib>=1.2' 'it'\\''s')"
+            ),
             "unexpected depends in PKGBUILD:\n{content}"
         );
 
@@ -287,6 +285,9 @@ mod tests {
             .unwrap()
             .lines()
             .collect();
-        assert_eq!(parsed, vec!["glibc>=2.38", "openssl>=3.0", "zlib>=1.2"]);
+        assert_eq!(
+            parsed,
+            vec!["'glibc>=2.38'", "\"openssl>=3.0\"", "zlib>=1.2", "it's"]
+        );
     }
 }
