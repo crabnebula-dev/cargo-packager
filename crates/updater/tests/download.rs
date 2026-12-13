@@ -62,11 +62,24 @@ fn exact_limit_still_requires_a_valid_signature() {
     let update = serve(Response::from_string("1234"));
     let mut received = 0;
     let result = update.download_with_options(DownloadOptions::default().max_bytes(4), |n, len| {
+        assert!(n > 0, "progress must describe a nonempty chunk");
         assert_eq!(len, Some(4));
         received += n;
         ControlFlow::Continue(())
     });
     assert_eq!(received, 4);
+    assert!(matches!(result, Err(Error::Minisign(_))));
+}
+
+#[test]
+fn download_extended_preserves_the_terminal_notification_before_finish() {
+    let update = serve(Response::from_string("1234"));
+    let events = std::cell::RefCell::new(Vec::new());
+    let result = update.download_extended(
+        |n, _| events.borrow_mut().push(Some(n)),
+        || events.borrow_mut().push(None),
+    );
+    assert!(events.borrow().ends_with(&[Some(0), None]));
     assert!(matches!(result, Err(Error::Minisign(_))));
 }
 

@@ -811,40 +811,47 @@ impl Update {
                 on_chunk(n, total);
                 ControlFlow::Continue(())
             },
-            Some(on_download_finish),
+            |total| {
+                // Preserve the original download_extended notification at EOF.
+                on_chunk(0, total);
+                on_download_finish();
+            },
         )
     }
 
     /// Download and verify the package with per-request limits and cooperative cancellation.
     ///
-    /// The callback receives the length of each chunk and the optional total size.
+    /// The callback receives the length of each nonempty chunk and the optional total size.
     /// Return [`ControlFlow::Break`] to discard the partial download and return
     /// [`Error::DownloadCancelled`]. Cancellation is checked between reads, so use
     /// [`Update::timeout`] to bound a stalled request.
     ///
     /// ```no_run
-    /// # use cargo_packager_updater::{DownloadOptions, Update, Result};
-    /// # use std::ops::ControlFlow;
-    /// # fn fetch(update: &Update, cancelled: impl Fn() -> bool) -> Result<Vec<u8>> {
-    /// let options = DownloadOptions::default().max_bytes(64 << 20).follow_redirects(false);
-    /// update.download_with_options(options, |_, _| {
-    ///     if cancelled() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
-    /// })
-    /// # }
+    /// use cargo_packager_updater::{DownloadOptions, Update, Result};
+    /// use std::ops::ControlFlow;
+    ///
+    /// fn fetch(update: &Update, cancelled: impl Fn() -> bool) -> Result<Vec<u8>> {
+    ///     let options = DownloadOptions::default()
+    ///         .max_bytes(64 << 20)
+    ///         .follow_redirects(false);
+    ///     update.download_with_options(options, |_, _| {
+    ///         if cancelled() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+    ///     })
+    /// }
     /// ```
     pub fn download_with_options(
         &self,
         options: DownloadOptions,
         on_chunk: impl FnMut(usize, Option<u64>) -> ControlFlow<()>,
     ) -> Result<Vec<u8>> {
-        self.download_extended_inner(options, on_chunk, None::<fn()>)
+        self.download_extended_inner(options, on_chunk, |_| {})
     }
 
     fn download_extended_inner(
         &self,
         options: DownloadOptions,
         mut on_chunk: impl FnMut(usize, Option<u64>) -> ControlFlow<()>,
-        on_download_finish: Option<impl FnOnce()>,
+        on_download_finish: impl FnOnce(Option<u64>),
     ) -> Result<Vec<u8>> {
         // set our headers
         let mut headers = self.headers.clone();
@@ -896,6 +903,9 @@ impl Update {
                 Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
                 result => result?,
             };
+            if n == 0 {
+                break;
+            }
             if let Some(limit) = options.max_bytes {
                 if n as u64 > limit - buffer.len() as u64 {
                     return Err(Error::DownloadTooLarge { limit });
@@ -904,14 +914,9 @@ impl Update {
             if on_chunk(n, total).is_break() {
                 return Err(Error::DownloadCancelled);
             }
-            if n == 0 {
-                break;
-            }
             buffer.extend_from_slice(&chunk[..n]);
         }
-        if let Some(on_download_finish) = on_download_finish {
-            on_download_finish();
-        }
+        on_download_finish(total);
 
         let mut update_buffer = Cursor::new(&buffer);
 
