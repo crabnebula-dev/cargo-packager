@@ -851,20 +851,29 @@ impl Update {
             on_download_finish();
         }
 
-        let mut update_buffer = Cursor::new(&buffer);
-
-        let signed_metadata =
-            verify_signature(&mut update_buffer, &self.signature, &self.config.pubkey)
-                .inspect_err(|err| {
-                    log::error!(
-                        "update signature verification failed for {}: {err}",
-                        self.version
-                    )
-                })?;
-        self.validate_signed_metadata(&signed_metadata)?;
-        log::info!("update {} passed signature verification", self.version);
-
+        self.verify(&buffer)?;
         Ok(buffer)
+    }
+
+    /// Verify a package against this update's public key, signature and advertised version.
+    ///
+    /// This also requires a signed timestamp. Use this to check a cached package without
+    /// installing it. Both [`Self::download`] and [`Self::install`] perform this check.
+    pub fn verify(&self, bytes: &[u8]) -> Result<()> {
+        let metadata = verify_signature(
+            &mut Cursor::new(bytes),
+            &self.signature,
+            &self.config.pubkey,
+        )
+        .inspect_err(|err| {
+            log::error!(
+                "update signature verification failed for {}: {err}",
+                self.version
+            )
+        })?;
+        self.validate_signed_metadata(&metadata)?;
+        log::info!("update {} passed signature verification", self.version);
+        Ok(())
     }
 
     /// Enforce the updater's metadata policy against the authenticated metadata extracted from a
@@ -914,8 +923,14 @@ impl Update {
         Ok(())
     }
 
-    /// Installs the updater package downloaded by [`Update::download`]
+    /// Verify the supplied package and install it only if it matches this update.
     pub fn install(&self, bytes: Vec<u8>) -> Result<()> {
+        self.verify(&bytes)?;
+        self.install_verified(bytes)
+    }
+
+    // Only called with bytes verified in this method's caller, without returning them to the user.
+    fn install_verified(&self, bytes: Vec<u8>) -> Result<()> {
         log::info!("installing update {} ({})", self.version, self.format);
         match self.install_inner(bytes) {
             // On Windows the installer is spawned in a separate process and this process exits, so
@@ -934,7 +949,7 @@ impl Update {
     /// Downloads and installs the updater package
     pub fn download_and_install(&self) -> Result<()> {
         let bytes = self.download()?;
-        self.install(bytes)
+        self.install_verified(bytes)
     }
 
     /// Downloads and installs the updater package
@@ -947,7 +962,7 @@ impl Update {
         on_download_finish: D,
     ) -> Result<()> {
         let bytes = self.download_extended(on_chunk, on_download_finish)?;
-        self.install(bytes)
+        self.install_verified(bytes)
     }
 
     // Windows
@@ -1354,7 +1369,8 @@ fn extract_path_from_executable(executable_path: &Path) -> Result<PathBuf> {
 /// minisign signs the trusted comment as part of its global signature, so any field parsed here is
 /// cryptographically authenticated once [`verify_signature`] returns successfully.
 #[derive(Debug, Clone, Default)]
-pub(crate) struct SignedMetadata {
+#[non_exhaustive]
+pub struct SignedMetadata {
     /// The signing time as a unix timestamp (seconds), if present in the trusted comment.
     pub timestamp: Option<i64>,
     /// The authenticated artifact version, if present in the trusted comment.
@@ -1381,29 +1397,42 @@ fn parse_trusted_comment(comment: &str) -> SignedMetadata {
     metadata
 }
 
-// Validate signature and return the authenticated metadata from the signature's trusted comment.
-//
-// NOTE: The buffer position is not reset.
-fn verify_signature<R>(
-    archive_reader: &mut R,
-    release_signature: &str,
+/// Verify a detached signature from the reader's current position to EOF.
+///
+/// Modern minisign signatures are verified incrementally. Legacy signatures require
+/// buffering the input, so bound the reader when verifying data from a remote source.
+///
+/// Both `signature` and `pub_key` use the base64-encoded minisign format produced by
+/// `cargo packager signer`. This also works for custom signed manifests. It authenticates
+/// the bytes and trusted comment without requiring any particular fields in that comment.
+/// For an update package use [`Update::verify`] to enforce the version and timestamp policy.
+pub fn verify_signature(
+    reader: &mut impl Read,
+    signature: &str,
     pub_key: &str,
-) -> Result<SignedMetadata>
-where
-    R: Read,
-{
-    // we need to convert the pub key
-    let pub_key_decoded = base64_to_string(pub_key)?;
-    let public_key = PublicKey::decode(&pub_key_decoded)?;
-    let signature_base64_decoded = base64_to_string(release_signature)?;
-    let signature = Signature::decode(&signature_base64_decoded)?;
-
-    // read all bytes until EOF in the buffer
-    let mut data = Vec::new();
-    archive_reader.read_to_end(&mut data)?;
-
-    // Validate signature or bail out. This also authenticates the trusted comment.
-    public_key.verify(&data, &signature, true)?;
+) -> Result<SignedMetadata> {
+    let public_key = PublicKey::decode(&base64_to_string(pub_key)?)?;
+    let signature = Signature::decode(&base64_to_string(signature)?)?;
+    match public_key.verify_stream(&signature) {
+        Ok(mut verifier) => {
+            let mut chunk = [0; 16 * 1024];
+            loop {
+                match reader.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => verifier.update(&chunk[..n]),
+                    Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                    Err(err) => return Err(err.into()),
+                }
+            }
+            verifier.finalize()?;
+        }
+        Err(minisign_verify::Error::UnsupportedLegacyMode) => {
+            let mut data = Vec::new();
+            reader.read_to_end(&mut data)?;
+            public_key.verify(&data, &signature, true)?;
+        }
+        Err(err) => return Err(err.into()),
+    }
     Ok(parse_trusted_comment(signature.trusted_comment()))
 }
 
@@ -1497,6 +1526,44 @@ mod tests {
             headers: HeaderMap::new(),
             format: UpdateFormat::AppImage,
         }
+    }
+
+    // Signed with tests/dummy.key using `signer sign --app-version 1.2.3`.
+    fn signed_update(version: &str) -> Update {
+        let mut update = update_for(version);
+        update.config.pubkey = include_str!("../tests/dummy.pub.key").into();
+        update.signature = include_str!("../tests/fixtures/package.bin.sig").into();
+        update
+    }
+
+    #[test]
+    fn detached_verification_authenticates_the_comment_before_applying_policy() {
+        let payload = b"updater fixture";
+        let update = signed_update("1.2.3");
+        let mut chunks = (&payload[..3]).chain(&payload[3..]);
+        let metadata =
+            verify_signature(&mut chunks, &update.signature, &update.config.pubkey).unwrap();
+        assert_eq!(metadata.version.as_deref(), Some("1.2.3"));
+        assert!(metadata.timestamp.is_some());
+        update.verify(payload).unwrap();
+        assert!(matches!(
+            signed_update("2.0.0").verify(payload),
+            Err(Error::SignedVersionMismatch { .. })
+        ));
+    }
+
+    #[test]
+    fn install_checks_the_supplied_bytes_and_version_before_platform_io() {
+        let payload = b"updater fixture";
+        let update = signed_update("1.2.3");
+        assert!(matches!(
+            update.install(b"changed".to_vec()),
+            Err(Error::Minisign(_))
+        ));
+        assert!(matches!(
+            signed_update("2.0.0").install(payload.to_vec()),
+            Err(Error::SignedVersionMismatch { .. })
+        ));
     }
 
     #[test]
