@@ -212,6 +212,9 @@ pub use reqwest;
 pub use semver;
 pub use url;
 
+#[cfg(windows)]
+mod nsis;
+
 /// Install modes for the Windows update.
 #[derive(Debug, PartialEq, Eq, Clone, Default, Deserialize, Serialize)]
 pub enum WindowsUpdateInstallMode {
@@ -950,6 +953,29 @@ impl Update {
         self.install(bytes)
     }
 
+    /// Verify an NSIS package and launch it from a caller-owned absolute `.exe` path.
+    ///
+    /// The destination must be in a trusted, writable directory and must not already exist.
+    /// The installer is persisted without replacement. The caller owns cleanup after it exits.
+    /// Unlike [`Self::install`], this returns after launch so the application can coordinate
+    /// shutdown with the installer. A successful return does not mean installation has finished.
+    ///
+    /// Supply unquoted arguments in [`WindowsConfig::installer_args`]. For example,
+    /// `/LOG=C:\My Logs\install.txt` quotes only the value and `/D=C:\My App` is placed last.
+    #[cfg(windows)]
+    pub fn launch_nsis_at(&self, bytes: &[u8], path: impl AsRef<Path>) -> Result<()> {
+        if !matches!(self.format, UpdateFormat::Nsis) {
+            return Err(Error::UnsupportedUpdateFormat);
+        }
+        let metadata = verify_signature(
+            &mut Cursor::new(bytes),
+            &self.signature,
+            &self.config.pubkey,
+        )?;
+        self.validate_signed_metadata(&metadata)?;
+        nsis::launch(self.config.windows.as_ref(), bytes, Some(path.as_ref()))
+    }
+
     // Windows
     //
     // ### Expected installers:
@@ -965,13 +991,16 @@ impl Update {
     fn install_inner(&self, bytes: Vec<u8>) -> Result<()> {
         use std::{io::Write, os::windows::process::CommandExt, process::Command};
 
-        let extension = match self.format {
-            UpdateFormat::Nsis => ".exe",
-            UpdateFormat::Wix => ".msi",
+        match self.format {
+            UpdateFormat::Nsis => {
+                nsis::launch(self.config.windows.as_ref(), &bytes, None)?;
+                std::process::exit(0);
+            }
+            UpdateFormat::Wix => {}
             _ => return Err(crate::Error::UnsupportedUpdateFormat),
-        };
+        }
 
-        let mut temp_file = tempfile::Builder::new().suffix(extension).tempfile()?;
+        let mut temp_file = tempfile::Builder::new().suffix(".msi").tempfile()?;
         temp_file.write_all(&bytes)?;
         let (f, path) = temp_file.keep()?;
         drop(f);
@@ -984,121 +1013,71 @@ impl Update {
 
         const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-        // we support 2 type of files exe & msi for now
-        // If it's an `exe` we expect an installer not a runtime.
-        match self.format {
-            UpdateFormat::Nsis => {
-                // we need to wrap the installer path in quotes for Start-Process
-                let mut installer_path = std::ffi::OsString::new();
-                installer_path.push("\"");
-                installer_path.push(&path);
-                installer_path.push("\"");
+        // we need to wrap the current exe path in quotes for Start-Process
+        let mut current_exe_arg = std::ffi::OsString::new();
+        current_exe_arg.push("\"");
+        current_exe_arg.push(current_exe()?);
+        current_exe_arg.push("\"");
 
-                let installer_args = self
-                    .config
-                    .windows
-                    .as_ref()
-                    .and_then(|w| w.installer_args.clone())
-                    .unwrap_or_default();
-                let installer_args = [
-                    self.config
-                        .windows
-                        .as_ref()
-                        .and_then(|w| w.install_mode.clone())
-                        .unwrap_or_default()
-                        .nsis_args(),
-                    installer_args
-                        .iter()
-                        .map(AsRef::as_ref)
-                        .collect::<Vec<_>>()
-                        .as_slice(),
-                ]
-                .concat();
+        let mut mis_path = std::ffi::OsString::new();
+        mis_path.push("\"\"\"");
+        mis_path.push(&path);
+        mis_path.push("\"\"\"");
 
-                // Run the installer
-                let mut cmd = Command::new(powershell_path);
-                cmd.creation_flags(CREATE_NO_WINDOW)
-                    .args(["-NoProfile", "-WindowStyle", "Hidden"])
-                    .args(["Start-Process"])
-                    .arg(installer_path);
-                if !installer_args.is_empty() {
-                    cmd.arg("-ArgumentList").arg(installer_args.join(", "));
-                }
-                cmd.spawn().expect("installer failed to start");
+        let installer_args = self
+            .config
+            .windows
+            .as_ref()
+            .and_then(|w| w.installer_args.clone())
+            .unwrap_or_default();
+        let installer_args = [
+            self.config
+                .windows
+                .as_ref()
+                .and_then(|w| w.install_mode.clone())
+                .unwrap_or_default()
+                .msiexec_args(),
+            installer_args
+                .iter()
+                .map(AsRef::as_ref)
+                .collect::<Vec<_>>()
+                .as_slice(),
+        ]
+        .concat();
 
-                std::process::exit(0);
-            }
-            UpdateFormat::Wix => {
-                {
-                    // we need to wrap the current exe path in quotes for Start-Process
-                    let mut current_exe_arg = std::ffi::OsString::new();
-                    current_exe_arg.push("\"");
-                    current_exe_arg.push(current_exe()?);
-                    current_exe_arg.push("\"");
-
-                    let mut mis_path = std::ffi::OsString::new();
-                    mis_path.push("\"\"\"");
-                    mis_path.push(&path);
-                    mis_path.push("\"\"\"");
-
-                    let installer_args = self
-                        .config
-                        .windows
-                        .as_ref()
-                        .and_then(|w| w.installer_args.clone())
-                        .unwrap_or_default();
-                    let installer_args = [
-                        self.config
-                            .windows
-                            .as_ref()
-                            .and_then(|w| w.install_mode.clone())
-                            .unwrap_or_default()
-                            .msiexec_args(),
-                        installer_args
-                            .iter()
-                            .map(AsRef::as_ref)
-                            .collect::<Vec<_>>()
-                            .as_slice(),
-                    ]
-                    .concat();
-
-                    // run the installer and relaunch the application
-                    let powershell_install_res = Command::new(powershell_path)
-                        .creation_flags(CREATE_NO_WINDOW)
-                        .args(["-NoProfile", "-WindowStyle", "Hidden"])
-                        .args([
-                            "Start-Process",
-                            "-Wait",
-                            "-FilePath",
-                            "$env:SYSTEMROOT\\System32\\msiexec.exe",
-                            "-ArgumentList",
-                        ])
-                        .arg("/i,")
-                        .arg(&mis_path)
-                        .arg(format!(", {}, /promptrestart;", installer_args.join(", ")))
-                        .arg("Start-Process")
-                        .arg(current_exe_arg)
-                        .spawn();
-                    if powershell_install_res.is_err() {
-                        // fallback to running msiexec directly - relaunch won't be available
-                        // we use this here in case powershell fails in an older machine somehow
-                        let msiexec_path = system_root.as_ref().map_or_else(
-                            |_| "msiexec.exe".to_string(),
-                            |p| format!("{p}\\System32\\msiexec.exe"),
-                        );
-                        let _ = Command::new(msiexec_path)
-                            .arg("/i")
-                            .arg(mis_path)
-                            .args(installer_args)
-                            .arg("/promptrestart")
-                            .spawn();
-                    }
-
-                    std::process::exit(0);
-                }
-            }
-            _ => unreachable!(),
+        // run the installer and relaunch the application
+        let powershell_install_res = Command::new(powershell_path)
+            .creation_flags(CREATE_NO_WINDOW)
+            .args(["-NoProfile", "-WindowStyle", "Hidden"])
+            .args([
+                "Start-Process",
+                "-Wait",
+                "-FilePath",
+                "$env:SYSTEMROOT\\System32\\msiexec.exe",
+                "-ArgumentList",
+            ])
+            .arg("/i,")
+            .arg(&mis_path)
+            .arg(format!(", {}, /promptrestart;", installer_args.join(", ")))
+            .arg("Start-Process")
+            .arg(current_exe_arg)
+            .spawn();
+        if powershell_install_res.is_err() {
+            // fallback to running msiexec directly - relaunch won't be available
+            // we use this here in case powershell fails in an older machine somehow
+            let msiexec_path = system_root.as_ref().map_or_else(
+                |_| "msiexec.exe".to_string(),
+                |p| format!("{p}\\System32\\msiexec.exe"),
+            );
+            let _ = Command::new(msiexec_path)
+                .arg("/i")
+                .arg(mis_path)
+                .args(installer_args)
+                .arg("/promptrestart")
+                .spawn();
         }
+
+        std::process::exit(0);
     }
 
     // Linux (AppImage)
