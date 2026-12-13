@@ -375,6 +375,7 @@ dependencies = [
  "dunce",
  "flate2",
  "http",
+ "libc",
  "log",
  "minisign-verify",
  "percent-encoding",
