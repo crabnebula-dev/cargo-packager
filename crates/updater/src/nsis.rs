@@ -49,8 +49,12 @@ fn parameters(config: &WindowsConfig) -> io::Result<String> {
                 }
                 directory = Some(arg.clone());
             }
+            // FileFunc.nsh GetOptions treats / as a delimiter and both single
+            // quotes and backticks as quote markers outside double quotes.
             Some((switch, value))
-                if switch.starts_with('/') && !switch.contains(' ') && value.contains(' ') =>
+                if switch.starts_with('/')
+                    && !switch.contains(' ')
+                    && value.contains([' ', '/', '\'', '`']) =>
             {
                 args.push(format!(r#"{switch}="{value}""#));
             }
@@ -140,6 +144,20 @@ mod tests {
             r#"/S /R /PID=42 /LOG-FILE="C:\My Logs\R&D $1, today's.log" /D=C:\Program Files\App Name"#
         );
         assert_eq!(parameters(&WindowsConfig::default()).unwrap(), "/P /R");
+    }
+
+    #[test]
+    fn get_options_preserves_delimiters_and_the_following_switch() {
+        let options = config(&[
+            r"/OUT=C:\O'Neil\log.txt",
+            "/PID=42",
+            "/URL=https://example.org/a/b",
+            "/LABEL=a`b",
+        ]);
+        assert_eq!(
+            parameters(&options).unwrap(),
+            r#"/S /R /OUT="C:\O'Neil\log.txt" /PID=42 /URL="https://example.org/a/b" /LABEL="a`b""#
+        );
     }
 
     #[test]

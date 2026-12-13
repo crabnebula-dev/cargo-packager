@@ -135,6 +135,11 @@
 //! - [`"BasicUi"`](WindowsUpdateInstallMode::BasicUi): There will be a basic user interface shown which requires user interaction to finish the installation.
 //! - [`"Quiet"`](WindowsUpdateInstallMode::Quiet): There will be no progress feedback to the user. With this mode the installer cannot request admin privileges by itself so it only works in user-wide installations or when your app itself already runs with admin privileges. Generally not recommended.
 //!
+//! Supply NSIS arguments as individual, unquoted strings in [`WindowsConfig::installer_args`].
+//! The updater quotes option values for NSIS and places the absolute `/D=` directory last.
+//! On Windows, `Update::launch_nsis_at` lets the caller select a new installer path and
+//! coordinate shutdown. The regular [`Update::install`] exits after a successful launch.
+//!
 //! ## Update authenticity and anti-rollback
 //!
 //! Every update artefact is verified against the configured [`Config::pubkey`] before installation.
