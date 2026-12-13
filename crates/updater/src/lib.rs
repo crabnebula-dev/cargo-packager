@@ -860,12 +860,9 @@ impl Update {
     /// This also requires a signed timestamp. Use this to check a cached package without
     /// installing it. Both [`Self::download`] and [`Self::install`] perform this check.
     pub fn verify(&self, bytes: &[u8]) -> Result<()> {
-        let metadata = verify_signature(
-            &mut Cursor::new(bytes),
-            &self.signature,
-            &self.config.pubkey,
-        )
-        .inspect_err(|err| {
+        let verification =
+            verify_signature(Cursor::new(bytes), &self.signature, &self.config.pubkey);
+        let metadata = verification.inspect_err(|err| {
             log::error!(
                 "update signature verification failed for {}: {err}",
                 self.version
@@ -1406,8 +1403,21 @@ fn parse_trusted_comment(comment: &str) -> SignedMetadata {
 /// `cargo packager signer`. This also works for custom signed manifests. It authenticates
 /// the bytes and trusted comment without requiring any particular fields in that comment.
 /// For an update package use [`Update::verify`] to enforce the version and timestamp policy.
+///
+/// ```no_run
+/// use cargo_packager_updater::{verify_signature, Result, SignedMetadata};
+/// use std::fs::File;
+///
+/// fn check_bytes(data: &[u8], signature: &str, key: &str) -> Result<SignedMetadata> {
+///     verify_signature(data, signature, key)
+/// }
+///
+/// fn check_file(file: &mut File, signature: &str, key: &str) -> Result<SignedMetadata> {
+///     verify_signature(file, signature, key)
+/// }
+/// ```
 pub fn verify_signature(
-    reader: &mut impl Read,
+    mut reader: impl Read,
     signature: &str,
     pub_key: &str,
 ) -> Result<SignedMetadata> {
@@ -1550,6 +1560,20 @@ mod tests {
             signed_update("2.0.0").verify(payload),
             Err(Error::SignedVersionMismatch { .. })
         ));
+    }
+
+    #[test]
+    fn detached_verification_accepts_slices_and_borrowed_readers() {
+        let update = signed_update("1.2.3");
+        let payload = b"updater fixture".as_slice();
+        let from_bytes =
+            verify_signature(payload, &update.signature, &update.config.pubkey).unwrap();
+        let mut cursor = Cursor::new(payload);
+        let reader: &mut dyn Read = &mut cursor;
+        let from_reader =
+            verify_signature(reader, &update.signature, &update.config.pubkey).unwrap();
+        assert_eq!(from_reader.version, from_bytes.version);
+        assert_eq!(cursor.position(), payload.len() as u64);
     }
 
     #[test]

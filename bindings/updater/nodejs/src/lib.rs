@@ -207,6 +207,21 @@ impl DownloadTask {
             on_download_finished,
         })
     }
+
+    fn report_chunk(&self, chunk_len: usize, content_len: Option<u64>) {
+        if let Some(on_chunk) = &self.on_chunk {
+            on_chunk.call(
+                (chunk_len as _, content_len.map(|v| v as _)),
+                ThreadsafeFunctionCallMode::NonBlocking,
+            );
+        }
+    }
+
+    fn report_finished(&self) {
+        if let Some(on_download_finished) = &self.on_download_finished {
+            on_download_finished.call((), ThreadsafeFunctionCallMode::NonBlocking);
+        }
+    }
 }
 
 impl Task for DownloadTask {
@@ -214,23 +229,11 @@ impl Task for DownloadTask {
     type JsValue = JsArrayBuffer;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let on_chunk = |chunk_len: usize, content_len: Option<u64>| {
-            if let Some(on_chunk) = &self.on_chunk {
-                on_chunk.call(
-                    (chunk_len as _, content_len.map(|v| v as _)),
-                    ThreadsafeFunctionCallMode::NonBlocking,
-                );
-            }
-        };
-
-        let on_finish = || {
-            if let Some(on_download_finished) = &self.on_download_finished {
-                on_download_finished.call((), ThreadsafeFunctionCallMode::NonBlocking);
-            }
-        };
-
         self.update
-            .download_extended(on_chunk, on_finish)
+            .download_extended(
+                |n, total| self.report_chunk(n, total),
+                || self.report_finished(),
+            )
             .map_err(|e| Error::new(Status::GenericFailure, e))
     }
 
@@ -286,10 +289,12 @@ impl Task for DownloadAndInstallTask {
     type JsValue = ();
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let bytes = self.download_task.compute()?;
-        self.download_task
-            .update
-            .install(bytes)
+        let task = &self.download_task;
+        task.update
+            .download_and_install_extended(
+                |n, total| task.report_chunk(n, total),
+                || task.report_finished(),
+            )
             .map_err(|e| Error::new(Status::GenericFailure, e))
     }
 
