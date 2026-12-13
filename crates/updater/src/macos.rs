@@ -4,7 +4,7 @@ use flate2::read::GzDecoder;
 use std::{
     ffi::CString,
     fs, io,
-    os::unix::ffi::OsStrExt,
+    os::unix::{ffi::OsStrExt, fs::PermissionsExt},
     path::{Component, Path, PathBuf},
 };
 
@@ -48,6 +48,7 @@ fn unpack(bytes: &[u8], stage: &Path, mut remaining: u64) -> io::Result<PathBuf>
     let mut archive = tar::Archive::new(GzDecoder::new(bytes));
     let mut bundle = None;
     let mut links = Vec::new();
+    let mut directories = Vec::new();
     for entry in archive.entries()? {
         let mut entry = entry?;
         remaining = remaining
@@ -69,6 +70,12 @@ fn unpack(bytes: &[u8], stage: &Path, mut remaining: u64) -> io::Result<PathBuf>
         let kind = entry.header().entry_type();
         if path == Path::new(first) && !kind.is_dir() {
             return Err(invalid("bundle root must be a directory"));
+        }
+        if kind.is_dir() {
+            // As in tar::Archive::unpack, apply restrictive directory permissions
+            // only after their children have been extracted.
+            directories.push(entry);
+            continue;
         }
         if kind.is_symlink() {
             let link = entry
@@ -97,11 +104,17 @@ fn unpack(bytes: &[u8], stage: &Path, mut remaining: u64) -> io::Result<PathBuf>
             {
                 return Err(invalid("invalid hard link target"));
             }
-        } else if !kind.is_file() && !kind.is_dir() {
+        } else if !kind.is_file() {
             return Err(invalid("unsupported bundle entry"));
         }
         if !entry.unpack_in(stage)? {
             return Err(invalid("entry escapes staging directory"));
+        }
+    }
+    directories.sort_by(|a, b| b.path_bytes().cmp(&a.path_bytes()));
+    for mut dir in directories {
+        if !dir.unpack_in(stage)? {
+            return Err(invalid("directory escapes staging directory"));
         }
     }
     let bundle = bundle.ok_or_else(|| invalid("empty bundle archive"))?;
@@ -112,10 +125,25 @@ fn unpack(bytes: &[u8], stage: &Path, mut remaining: u64) -> io::Result<PathBuf>
             return Err(invalid("link escapes the bundle"));
         }
     }
-    if !bundle.join("Contents/Info.plist").is_file() || !bundle.join("Contents/MacOS").is_dir() {
-        return Err(invalid("incomplete application bundle"));
-    }
+    validate_executable(&bundle)?;
     Ok(bundle)
+}
+
+fn validate_executable(bundle: &Path) -> io::Result<()> {
+    let contents = bundle.join("Contents");
+    let info = plist::Value::from_file(contents.join("Info.plist"))
+        .map_err(|_| invalid("missing or invalid Info.plist"))?;
+    let name = info
+        .as_dictionary()
+        .and_then(|dict| dict.get("CFBundleExecutable"))
+        .and_then(plist::Value::as_string)
+        .filter(|name| Path::new(name).file_name() == Some(std::ffi::OsStr::new(name)))
+        .ok_or_else(|| invalid("expected a file name in CFBundleExecutable"))?;
+    let binary = fs::metadata(contents.join("MacOS").join(name))?;
+    if !binary.is_file() || binary.len() == 0 || binary.permissions().mode() & 0o111 == 0 {
+        return Err(invalid("missing or unusable bundle executable"));
+    }
+    Ok(())
 }
 
 fn exchange(installed: &Path, staged: &Path) -> io::Result<()> {
@@ -134,15 +162,32 @@ mod tests {
     use flate2::{write::GzEncoder, Compression};
     use std::fs;
 
+    const LIMIT: u64 = 4096;
+
     fn archive(link: &str) -> Vec<u8> {
+        archive_with(link, "test", Some(0o755), 0o755)
+    }
+
+    fn archive_with(link: &str, executable: &str, mode: Option<u32>, dir_mode: u32) -> Vec<u8> {
         let root = tempfile::tempdir().unwrap();
         let bundle = root.path().join("New.app");
         fs::create_dir_all(bundle.join("Contents/MacOS")).unwrap();
-        fs::write(bundle.join("Contents/Info.plist"), b"new").unwrap();
+        fs::write(
+            bundle.join("Contents/Info.plist"),
+            format!(r#"<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>{executable}</string></dict></plist>"#),
+        ).unwrap();
+        if let Some(mode) = mode {
+            let binary = bundle.join("Contents/MacOS/test");
+            fs::write(&binary, b"new").unwrap();
+            fs::set_permissions(binary, fs::Permissions::from_mode(mode)).unwrap();
+        }
         std::os::unix::fs::symlink(link, bundle.join("Contents/link")).unwrap();
         let mut builder = tar::Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
         builder.follow_symlinks(false);
+        let dir = bundle.join("Contents/MacOS");
+        fs::set_permissions(&dir, fs::Permissions::from_mode(dir_mode)).unwrap();
         builder.append_dir_all("New.app", bundle).unwrap();
+        fs::set_permissions(dir, fs::Permissions::from_mode(0o755)).unwrap();
         builder.into_inner().unwrap().finish().unwrap()
     }
 
@@ -157,7 +202,7 @@ mod tests {
     #[test]
     fn validates_before_exchange_and_keeps_internal_links() {
         let (root, app) = installed();
-        install(&app, &archive("../Contents/Info.plist"), 3, |staged| {
+        install(&app, &archive("../Contents/MacOS/test"), LIMIT, |staged| {
             assert_eq!(fs::read(app.join("original"))?, b"old");
             assert_eq!(fs::read(staged.join("Contents/link"))?, b"new");
             Ok(())
@@ -172,17 +217,17 @@ mod tests {
     fn rejection_and_malformed_input_leave_the_installed_app_in_place() {
         let (root, app) = installed();
         let bytes = archive("Info.plist");
-        let err = install(&app, &bytes, 3, |_| {
+        let err = install(&app, &bytes, LIMIT, |_| {
             Err(io::Error::other("unexpected bundle"))
         })
         .unwrap_err();
         assert_eq!(err.to_string(), "unexpected bundle");
         for (archive, limit) in [
             (bytes, 2),
-            (archive("../../outside"), 100),
-            (archive("../../New.app/Contents/Info.plist"), 100),
-            (archive("/Applications"), 100),
-            (vec![], 100),
+            (archive("../../outside"), LIMIT),
+            (archive("../../New.app/Contents/Info.plist"), LIMIT),
+            (archive("/Applications"), LIMIT),
+            (vec![], LIMIT),
         ] {
             assert!(install(&app, &archive, limit, |_| panic!("invalid bundle")).is_err());
         }
@@ -191,11 +236,36 @@ mod tests {
     }
 
     #[test]
+    fn missing_or_unusable_executables_never_replace_the_installed_app() {
+        let (_root, app) = installed();
+        for (name, mode) in [
+            ("test", None),
+            ("test", Some(0o644)),
+            ("../MacOS/test", Some(0o755)),
+        ] {
+            let bytes = archive_with("Info.plist", name, mode, 0o755);
+            assert!(install(&app, &bytes, LIMIT, |_| Ok(())).is_err());
+            assert_eq!(fs::read(app.join("original")).unwrap(), b"old");
+        }
+    }
+
+    #[test]
+    fn defers_read_only_directory_modes_until_children_are_extracted() {
+        let bytes = archive_with("Info.plist", "test", Some(0o755), 0o555);
+        let (_root, app) = installed();
+        install(&app, &bytes, LIMIT, |_| Ok(())).unwrap();
+        let directory = app.join("Contents/MacOS");
+        let mode = directory.metadata().unwrap().permissions().mode();
+        fs::set_permissions(directory, fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(mode & 0o777, 0o555);
+    }
+
+    #[test]
     fn rejects_a_symlink_destination_and_never_removes_the_old_app_on_swap_failure() {
         let (root, app) = installed();
         let link = root.path().join("Link.app");
         std::os::unix::fs::symlink(&app, &link).unwrap();
-        assert!(install(&link, &archive("Info.plist"), 3, |_| Ok(())).is_err());
+        assert!(install(&link, &archive("Info.plist"), LIMIT, |_| Ok(())).is_err());
         assert!(exchange(&app, &root.path().join("Missing.app")).is_err());
         assert!(link.is_symlink());
         assert_eq!(fs::read(app.join("original")).unwrap(), b"old");

@@ -379,6 +379,7 @@ dependencies = [
  "log",
  "minisign-verify",
  "percent-encoding",
+ "plist",
  "reqwest",
  "rustls",
  "semver",

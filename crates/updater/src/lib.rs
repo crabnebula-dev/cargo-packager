@@ -167,6 +167,16 @@
 //! requires an out-of-band channel, e.g. shipping a fresh installer through your normal distribution
 //! site.
 //!
+//! ## Installing on macOS
+//!
+//! The updater stages one `.app` beside the installed application. It checks the main
+//! executable declared in `Info.plist` and exchanges the two directories atomically.
+//! The parent directory must be writable. If access is denied, offer manual installation
+//! to the user. The updater does not request administrator privileges.
+//!
+//! On macOS, `Update::install_with_bundle_check` also accepts an unpacked size limit and
+//! a callback that can validate the staged app's signing identity or version before the swap.
+//!
 //! ## Transport security
 //!
 //! Update endpoints and download URLs must use HTTPS. Plain `http` is rejected in release builds —
@@ -1205,6 +1215,9 @@ impl Update {
         max_unpacked_bytes: u64,
         check: impl FnOnce(&Path) -> std::io::Result<()>,
     ) -> Result<()> {
+        if !matches!(self.format, UpdateFormat::App) {
+            return Err(Error::UnsupportedUpdateFormat);
+        }
         let metadata = verify_signature(
             &mut Cursor::new(bytes),
             &self.signature,
@@ -1217,6 +1230,9 @@ impl Update {
 
     #[cfg(target_os = "macos")]
     fn install_inner(&self, bytes: Vec<u8>) -> Result<()> {
+        if !matches!(self.format, UpdateFormat::App) {
+            return Err(Error::UnsupportedUpdateFormat);
+        }
         macos::install(&self.extract_path, &bytes, u64::MAX, |_| Ok(()))?;
         Ok(())
     }
@@ -1412,6 +1428,20 @@ mod tests {
 
     fn url(s: &str) -> Url {
         s.parse().unwrap()
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_requires_the_app_format() {
+        let update = update_for("1.0.0");
+        assert!(matches!(
+            update.install_inner(Vec::new()),
+            Err(Error::UnsupportedUpdateFormat)
+        ));
+        assert!(matches!(
+            update.install_with_bundle_check(&[], 1024, |_| panic!("unexpected check")),
+            Err(Error::UnsupportedUpdateFormat)
+        ));
     }
 
     #[test]
