@@ -42,6 +42,15 @@ pub enum Error {
     /// The platform was not found on the updater JSON response.
     #[error("the platform `{0}` was not found on the response `platforms` object")]
     TargetNotFound(String),
+    /// The download was stopped by the progress callback.
+    #[error("update download cancelled")]
+    DownloadCancelled,
+    /// The declared or actual package size exceeded the configured limit.
+    #[error("update download exceeded the limit of {limit} bytes")]
+    DownloadTooLarge {
+        /// Configured maximum number of bytes.
+        limit: u64,
+    },
     /// Download failed
     #[error("`{0}`")]
     Network(String),

@@ -197,6 +197,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io::{Cursor, Read},
+    ops::ControlFlow,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -591,14 +592,8 @@ impl Updater {
         let mut remote_release: Option<RemoteRelease> = None;
         let mut last_error: Option<Error> = None;
 
-        #[cfg(feature = "rustls-tls")]
-        if rustls::crypto::CryptoProvider::get_default().is_none() {
-            // This can only fail if there is already a default provider which we checked for already.
-            let _ = rustls::crypto::ring::default_provider().install_default();
-        }
-
         let dangerous_insecure = self.config.dangerous_insecure_transport_protocol;
-        let client = http_client(dangerous_insecure)?;
+        let client = http_client(dangerous_insecure, DownloadOptions::default())?;
 
         let version = self.current_version.to_string();
         let version = version.as_bytes();
@@ -723,6 +718,48 @@ impl Updater {
     }
 }
 
+/// Per-request controls for [`Update::download_with_options`].
+///
+/// Defaults preserve [`Update::download`] behavior. No size or connection limit is
+/// added, and the updater follows redirects subject to its normal transport policy.
+#[derive(Clone, Copy, Debug)]
+#[must_use]
+pub struct DownloadOptions {
+    max_bytes: Option<u64>,
+    follow_redirects: bool,
+    connect_timeout: Option<Duration>,
+}
+
+impl Default for DownloadOptions {
+    fn default() -> Self {
+        Self {
+            max_bytes: None,
+            follow_redirects: true,
+            connect_timeout: None,
+        }
+    }
+}
+
+impl DownloadOptions {
+    /// Limit the bytes buffered for the package, including responses without a Content-Length.
+    pub fn max_bytes(mut self, limit: u64) -> Self {
+        self.max_bytes = Some(limit);
+        self
+    }
+
+    /// Set to false to reject redirects, including redirects to other HTTPS URLs.
+    pub fn follow_redirects(mut self, follow: bool) -> Self {
+        self.follow_redirects = follow;
+        self
+    }
+
+    /// Limit the time spent connecting, in addition to [`Update::timeout`].
+    pub fn connect_timeout(mut self, timeout: Duration) -> Self {
+        self.connect_timeout = Some(timeout);
+        self
+    }
+}
+
 /// Information about an update and associted methods to perform the update.
 #[derive(Debug, Clone)]
 pub struct Update {
@@ -757,30 +794,57 @@ impl Update {
     ///
     /// Use [`Update::install`] to install it
     pub fn download(&self) -> Result<Vec<u8>> {
-        self.download_extended_inner(
-            None::<Box<dyn Fn(usize, Option<u64>)>>,
-            None::<Box<dyn FnOnce()>>,
-        )
+        self.download_with_options(DownloadOptions::default(), |_, _| ControlFlow::Continue(()))
     }
 
-    /// Downloads the updater package, verifies it then return it as bytes.
+    /// Download and verify the package, reporting chunk lengths and completion.
     ///
-    /// Takes two callbacks, the first will be excuted when receiveing each chunk
-    /// while the second will be called only once when the download finishes.
-    ///
-    /// Use [`Update::install`] to install it
+    /// The completion callback runs after reading the response and before verification.
     pub fn download_extended<C: Fn(usize, Option<u64>), D: FnOnce()>(
         &self,
         on_chunk: C,
         on_download_finish: D,
     ) -> Result<Vec<u8>> {
-        self.download_extended_inner(Some(on_chunk), Some(on_download_finish))
+        self.download_extended_inner(
+            DownloadOptions::default(),
+            |n, total| {
+                on_chunk(n, total);
+                ControlFlow::Continue(())
+            },
+            Some(on_download_finish),
+        )
     }
 
-    fn download_extended_inner<C: Fn(usize, Option<u64>), D: FnOnce()>(
+    /// Download and verify the package with per-request limits and cooperative cancellation.
+    ///
+    /// The callback receives the length of each chunk and the optional total size.
+    /// Return [`ControlFlow::Break`] to discard the partial download and return
+    /// [`Error::DownloadCancelled`]. Cancellation is checked between reads, so use
+    /// [`Update::timeout`] to bound a stalled request.
+    ///
+    /// ```no_run
+    /// # use cargo_packager_updater::{DownloadOptions, Update, Result};
+    /// # use std::ops::ControlFlow;
+    /// # fn fetch(update: &Update, cancelled: impl Fn() -> bool) -> Result<Vec<u8>> {
+    /// let options = DownloadOptions::default().max_bytes(64 << 20).follow_redirects(false);
+    /// update.download_with_options(options, |_, _| {
+    ///     if cancelled() { ControlFlow::Break(()) } else { ControlFlow::Continue(()) }
+    /// })
+    /// # }
+    /// ```
+    pub fn download_with_options(
         &self,
-        on_chunk: Option<C>,
-        on_download_finish: Option<D>,
+        options: DownloadOptions,
+        on_chunk: impl FnMut(usize, Option<u64>) -> ControlFlow<()>,
+    ) -> Result<Vec<u8>> {
+        self.download_extended_inner(options, on_chunk, None::<fn()>)
+    }
+
+    fn download_extended_inner(
+        &self,
+        options: DownloadOptions,
+        mut on_chunk: impl FnMut(usize, Option<u64>) -> ControlFlow<()>,
+        on_download_finish: Option<impl FnOnce()>,
     ) -> Result<Vec<u8>> {
         // set our headers
         let mut headers = self.headers.clone();
@@ -802,30 +866,14 @@ impl Update {
         let dangerous_insecure = self.config.dangerous_insecure_transport_protocol;
         ensure_secure_url(&self.download_url, dangerous_insecure)?;
 
-        let mut request = http_client(dangerous_insecure)?
+        let mut request = http_client(dangerous_insecure, options)?
             .get(self.download_url.clone())
             .headers(headers);
         if let Some(timeout) = self.timeout {
             request = request.timeout(timeout);
         }
 
-        struct DownloadProgress<R, C: Fn(usize, Option<u64>)> {
-            content_length: Option<u64>,
-            inner: R,
-            on_chunk: Option<C>,
-        }
-
-        impl<R: Read, C: Fn(usize, Option<u64>)> Read for DownloadProgress<R, C> {
-            fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-                self.inner.read(buf).inspect(|&n| {
-                    if let Some(on_chunk) = &self.on_chunk {
-                        (on_chunk)(n, self.content_length);
-                    }
-                })
-            }
-        }
-
-        let response = request.send()?;
+        let mut response = request.send()?;
 
         if !response.status().is_success() {
             return Err(Error::Network(format!(
@@ -834,19 +882,33 @@ impl Update {
             )));
         }
 
-        let mut source = DownloadProgress {
-            content_length: response
-                .headers()
-                .get("Content-Length")
-                .and_then(|value| value.to_str().ok())
-                .and_then(|value| value.parse().ok()),
-            inner: response,
-            on_chunk,
-        };
+        let total = response.content_length();
+        if let (Some(limit), Some(size)) = (options.max_bytes, total) {
+            if size > limit {
+                return Err(Error::DownloadTooLarge { limit });
+            }
+        }
 
         let mut buffer = Vec::new();
-
-        let _ = std::io::copy(&mut source, &mut buffer)?;
+        let mut chunk = [0; 16 * 1024];
+        loop {
+            let n = match response.read(&mut chunk) {
+                Err(err) if err.kind() == std::io::ErrorKind::Interrupted => continue,
+                result => result?,
+            };
+            if let Some(limit) = options.max_bytes {
+                if n as u64 > limit - buffer.len() as u64 {
+                    return Err(Error::DownloadTooLarge { limit });
+                }
+            }
+            if on_chunk(n, total).is_break() {
+                return Err(Error::DownloadCancelled);
+            }
+            if n == 0 {
+                break;
+            }
+            buffer.extend_from_slice(&chunk[..n]);
+        }
         if let Some(on_download_finish) = on_download_finish {
             on_download_finish();
         }
@@ -1420,8 +1482,18 @@ fn base64_to_string(base64_string: &str) -> Result<String> {
 ///
 /// Cross-host HTTPS redirects (e.g. GitHub release downloads served from a different host) are
 /// allowed, but a redirect to a non-HTTPS URL is rejected unless `allow_insecure` is set.
-fn http_client(allow_insecure: bool) -> Result<Client> {
+fn http_client(allow_insecure: bool, options: DownloadOptions) -> Result<Client> {
+    // Directly constructed updates may download without a prior Updater::check.
+    #[cfg(feature = "rustls-tls")]
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        // If another thread installed a provider in the meantime, keep it.
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+
     let policy = reqwest::redirect::Policy::custom(move |attempt| {
+        if !options.follow_redirects {
+            return attempt.stop();
+        }
         if attempt.previous().len() >= 5 {
             return attempt.error("too many redirects while retrieving update");
         }
@@ -1434,10 +1506,11 @@ fn http_client(allow_insecure: bool) -> Result<Client> {
         }
     });
 
-    Client::builder()
-        .redirect(policy)
-        .build()
-        .map_err(Into::into)
+    let mut builder = Client::builder().redirect(policy);
+    if let Some(timeout) = options.connect_timeout {
+        builder = builder.connect_timeout(timeout);
+    }
+    builder.build().map_err(Into::into)
 }
 
 /// Reject a URL that is not served over a secure transport, unless insecure transport is allowed
