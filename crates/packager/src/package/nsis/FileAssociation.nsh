@@ -67,7 +67,10 @@
 
 !macro APP_ASSOCIATE EXT FILECLASS DESCRIPTION ICON COMMANDTEXT COMMAND
   ; Backup the previously associated file class
+  ; (skip it on reinstall, when the default already is our own class, otherwise
+  ; the backup would point at ourselves and uninstalling could not restore it)
   ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+  StrCmp "$R0" "${FILECLASS}" +2
   WriteRegStr SHELL_CONTEXT "Software\Classes\.${EXT}" "${FILECLASS}_backup" "$R0"
 
   WriteRegStr SHELL_CONTEXT "Software\Classes\.${EXT}" "" "${FILECLASS}"
@@ -81,7 +84,10 @@
 
 !macro APP_ASSOCIATE_EX EXT FILECLASS DESCRIPTION ICON VERB DEFAULTVERB SHELLNEW COMMANDTEXT COMMAND
   ; Backup the previously associated file class
+  ; (skip it on reinstall, when the default already is our own class, otherwise
+  ; the backup would point at ourselves and uninstalling could not restore it)
   ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\.${EXT}" ""
+  StrCmp "$R0" "${FILECLASS}" +2
   WriteRegStr SHELL_CONTEXT "Software\Classes\.${EXT}" "${FILECLASS}_backup" "$R0"
 
   WriteRegStr SHELL_CONTEXT "Software\Classes\.${EXT}" "" "${FILECLASS}"
@@ -108,6 +114,9 @@
 !macro APP_UNASSOCIATE EXT FILECLASS
   ; Backup the previously associated file class
   ReadRegStr $R0 SHELL_CONTEXT "Software\Classes\.${EXT}" `${FILECLASS}_backup`
+  ; never restore our own (about to be deleted) class as the default
+  StrCmp "$R0" "${FILECLASS}" 0 +2
+  StrCpy $R0 ""
   WriteRegStr SHELL_CONTEXT "Software\Classes\.${EXT}" "" "$R0"
 
   DeleteRegKey SHELL_CONTEXT `Software\Classes\${FILECLASS}`

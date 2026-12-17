@@ -673,3 +673,38 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+mod file_association_tests {
+    const NSH: &str = include_str!("./FileAssociation.nsh");
+
+    fn macro_body(name: &str) -> &'static str {
+        let start = NSH.find(&format!("!macro {name} ")).expect("macro exists");
+        let rest = &NSH[start..];
+        &rest[..rest.find("!macroend").expect("macro end")]
+    }
+
+    #[test]
+    fn associate_does_not_backup_its_own_class_on_reinstall() {
+        for m in ["APP_ASSOCIATE", "APP_ASSOCIATE_EX"] {
+            let body = macro_body(m);
+            let guard = body
+                .find(r#"StrCmp "$R0" "${FILECLASS}" +2"#)
+                .unwrap_or_else(|| panic!("{m} must skip the backup when default is FILECLASS"));
+            let backup = body.find("${FILECLASS}_backup").unwrap();
+            assert!(guard < backup, "{m}: guard must precede the backup write");
+        }
+    }
+
+    #[test]
+    fn unassociate_does_not_restore_its_own_class() {
+        let body = macro_body("APP_UNASSOCIATE");
+        let guard = body
+            .find(r#"StrCmp "$R0" "${FILECLASS}" 0 +2"#)
+            .expect("must detect backup equal to FILECLASS");
+        let restore = body
+            .find(r#"WriteRegStr SHELL_CONTEXT "Software\Classes\.${EXT}" "" "$R0""#)
+            .unwrap();
+        assert!(guard < restore);
+    }
+}
