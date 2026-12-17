@@ -706,5 +706,11 @@ mod file_association_tests {
             .find(r#"WriteRegStr SHELL_CONTEXT "Software\Classes\.${EXT}" "" "$R0""#)
             .unwrap();
         assert!(guard < restore);
+        assert!(
+            body.contains(
+                r#"DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" `${FILECLASS}_backup`"#
+            ),
+            "must delete the stale _backup value"
+        );
     }
 }

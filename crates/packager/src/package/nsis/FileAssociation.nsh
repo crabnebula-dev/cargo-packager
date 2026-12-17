@@ -118,6 +118,8 @@
   StrCmp "$R0" "${FILECLASS}" 0 +2
   StrCpy $R0 ""
   WriteRegStr SHELL_CONTEXT "Software\Classes\.${EXT}" "" "$R0"
+  ; drop the stale backup value so it does not keep referencing the deleted class
+  DeleteRegValue SHELL_CONTEXT "Software\Classes\.${EXT}" `${FILECLASS}_backup`
 
   DeleteRegKey SHELL_CONTEXT `Software\Classes\${FILECLASS}`
 !macroend
