@@ -15,6 +15,7 @@ use std::{
 };
 
 use base64::{engine::general_purpose::STANDARD, Engine};
+use minisign::KeyAlgorithm;
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -36,7 +37,7 @@ pub struct KeyPair {
 /// empty string as the password.
 #[tracing::instrument(level = "trace")]
 pub fn generate_key(password: Option<String>) -> crate::Result<KeyPair> {
-    let minisign::KeyPair { pk, sk } = minisign::KeyPair::generate_encrypted_keypair(password)?;
+    let minisign::KeyPair { pk, sk } = minisign::KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, password)?;
 
     let pk_box_str = pk.to_box()?.to_string();
     let sk_box_str = sk.to_box(None)?.to_string();
@@ -268,7 +269,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.tar.gz");
         fs::write(&path, b"app").unwrap();
-        let secret_key = minisign::KeyPair::generate_unencrypted_keypair()
+        let secret_key = minisign::KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519)
             .unwrap()
             .sk;
 
@@ -287,7 +288,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("app.tar.gz");
         fs::write(&path, b"app").unwrap();
-        let secret_key = minisign::KeyPair::generate_unencrypted_keypair()
+        let secret_key = minisign::KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519)
             .unwrap()
             .sk;
 
