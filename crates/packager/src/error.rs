@@ -234,6 +234,9 @@ pub enum Error {
     /// The product name contains characters that are not allowed in file names.
     #[error("the product name {0:?} must not contain any of the characters / \\ : * ? \" < > |")]
     InvalidProductName(String),
+    /// The Linux desktop entry name must be a valid filename stem.
+    #[error("the Linux desktop file name {0:?} must be non-empty and contain only ASCII letters, digits, '.', '_' or '-'")]
+    InvalidDesktopFileName(String),
     /// Failed to extract external binary filename
     #[error("Failed to extract filename from {0}")]
     FailedToExtractFilename(PathBuf),

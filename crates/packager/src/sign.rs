@@ -37,7 +37,8 @@ pub struct KeyPair {
 /// empty string as the password.
 #[tracing::instrument(level = "trace")]
 pub fn generate_key(password: Option<String>) -> crate::Result<KeyPair> {
-    let minisign::KeyPair { pk, sk } = minisign::KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, password)?;
+    let minisign::KeyPair { pk, sk } =
+        minisign::KeyPair::generate_encrypted_keypair(KeyAlgorithm::Ed25519, password)?;
 
     let pk_box_str = pk.to_box()?.to_string();
     let sk_box_str = sk.to_box(None)?.to_string();

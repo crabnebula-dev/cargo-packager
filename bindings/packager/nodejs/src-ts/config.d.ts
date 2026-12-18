@@ -493,6 +493,13 @@ export interface LinuxConfig {
    * Flag to indicate if desktop entry should be generated.
    */
   generateDesktopEntry?: boolean;
+  /**
+   * Filename stem for generated Linux desktop entries and icons.
+   *
+   * Defaults to the application identifier, or the main binary name if no identifier is set.
+   * Must be non-empty and contain only ASCII letters, digits, `.`, `_`, or `-`.
+   */
+  desktopFileName?: string | null;
 }
 /**
  * The Linux Debian configuration.

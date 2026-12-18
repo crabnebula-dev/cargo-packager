@@ -36,18 +36,41 @@ pub struct DebIcon {
     pub path: PathBuf,
 }
 
+pub(crate) fn desktop_entry_name(config: &Config) -> crate::Result<String> {
+    let entry_name = if let Some(name) = config
+        .linux()
+        .and_then(|linux| linux.desktop_file_name.as_deref())
+    {
+        name.to_owned()
+    } else if let Some(identifier) = &config.identifier {
+        identifier.clone()
+    } else {
+        config.main_binary_name()?
+    };
+
+    if entry_name.is_empty()
+        || !entry_name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err(crate::Error::InvalidDesktopFileName(entry_name));
+    }
+
+    Ok(entry_name)
+}
+
 /// Generate the icon files and store them under the `data_dir`.
 #[tracing::instrument(level = "trace", skip(config))]
 fn generate_icon_files(config: &Config, data_dir: &Path) -> crate::Result<BTreeSet<DebIcon>> {
     let hicolor_dir = data_dir.join("usr/share/icons/hicolor");
-    let main_binary_name = config.main_binary_name()?;
+    let entry_name = desktop_entry_name(config)?;
     let get_dest_path = |width: u32, height: u32, is_high_density: bool| {
         hicolor_dir.join(format!(
             "{}x{}{}/apps/{}.png",
             width,
             height,
             if is_high_density { "@2" } else { "" },
-            main_binary_name
+            entry_name
         ))
     };
     let mut icons_set = BTreeSet::new();
@@ -93,7 +116,8 @@ fn generate_icon_files(config: &Config, data_dir: &Path) -> crate::Result<BTreeS
 #[tracing::instrument(level = "trace", skip(config))]
 fn generate_desktop_file(config: &Config, data_dir: &Path) -> crate::Result<()> {
     let bin_name = config.main_binary_name()?;
-    let desktop_file_name = format!("{bin_name}.desktop");
+    let entry_name = desktop_entry_name(config)?;
+    let desktop_file_name = format!("{entry_name}.desktop");
     let desktop_file_path = data_dir
         .join("usr/share/applications")
         .join(desktop_file_name);
@@ -174,7 +198,7 @@ fn generate_desktop_file(config: &Config, data_dir: &Path) -> crate::Result<()> 
             comment: config.description.as_deref(),
             exec: &bin_name_exec,
             exec_arg,
-            icon: &bin_name,
+            icon: &entry_name,
             name: config.product_name.as_str(),
             mime_type,
         },
