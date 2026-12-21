@@ -638,6 +638,8 @@ fn build_wix_app_installer(ctx: &Context, wix_path: &Path) -> crate::Result<Vec<
     let extension_regex = Regex::new("\"http://schemas.microsoft.com/wix/(\\w+)\"")?;
     for fragment_path in fragment_paths {
         let fragment_path = current_dir.join(fragment_path);
+        let fragment_path = dunce::canonicalize(&fragment_path)
+            .map_err(|e| Error::IoWithPath(fragment_path.clone(), e))?;
         let fragment = fs::read_to_string(&fragment_path)
             .map_err(|e| Error::IoWithPath(fragment_path.clone(), e))?;
         let mut extensions = Vec::new();
