@@ -864,6 +864,13 @@ pub struct LinuxConfig {
         alias = "generate_desktop_entry"
     )]
     pub generate_desktop_entry: bool,
+    /// Filename stem for generated Linux desktop entries and icons.
+    ///
+    /// Defaults to the application identifier, or the main binary name if no identifier is set.
+    /// Must be non-empty and contain only ASCII letters, digits, `.`, `_`, or `-`.
+    #[serde(alias = "desktop-file-name", alias = "desktop_file_name")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = r"^[a-zA-Z0-9-_\.]*$")))]
+    pub desktop_file_name: Option<String>,
 }
 
 /// A wix language.
