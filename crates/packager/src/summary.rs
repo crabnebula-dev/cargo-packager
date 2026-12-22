@@ -5,7 +5,7 @@
 //! Generates the `latest.json` summary consumed by the updater.
 
 use std::{
-    collections::BTreeMap,
+    collections::{btree_map::Entry, BTreeMap},
     fs,
     path::{Path, PathBuf},
 };
@@ -13,7 +13,7 @@ use std::{
 use serde::Serialize;
 use url::Url;
 
-use crate::{util::PathExt, Config, Error, PackageOutput};
+use crate::{util::PathExt, Config, Error, PackageFormat, PackageOutput};
 
 #[derive(Debug, Serialize)]
 struct Summary<'a> {
@@ -32,7 +32,9 @@ struct PlatformSummary {
 /// Create a `latest.json` output summarising the signed packages.
 ///
 /// `signatures` are the paths returned by [`sign_outputs_with_version`](crate::sign_outputs_with_version).
-/// Packages without a signature are left out because the updater cannot install them.
+/// Packages without a signature and formats other than app, appimage, nsis and wix are left out
+/// because the updater cannot install them. The updater only accepts one package per platform, so
+/// the first one is used when there are several, e.g. both nsis and wix.
 ///
 /// Returns `None` without writing anything if [`Config::endpoint`] is not set
 /// or if there is no package to include.
@@ -49,6 +51,13 @@ pub fn summarise_outputs(
 
     for package in packages {
         let format = package.format.short_name();
+
+        if !is_supported_by_updater(package.format) {
+            tracing::debug!(
+                "Skipping {format} in latest.json because the updater does not support it"
+            );
+            continue;
+        }
 
         let signed = package
             .paths
@@ -83,7 +92,17 @@ pub fn summarise_outputs(
                 .map_err(|e| Error::IoWithPath(signature_path.to_path_buf(), e))?,
             format,
         };
-        platforms.insert(platform, summary);
+
+        match platforms.entry(platform) {
+            Entry::Vacant(entry) => {
+                entry.insert(summary);
+            }
+            Entry::Occupied(entry) => tracing::warn!(
+                "Skipping {format} in latest.json because {} is already used for {}",
+                entry.get().format,
+                entry.key()
+            ),
+        }
     }
 
     if platforms.is_empty() {
@@ -104,6 +123,13 @@ pub fn summarise_outputs(
         .map_err(|e| Error::IoWithPath(path.clone(), e))?;
 
     Ok(Some(path))
+}
+
+fn is_supported_by_updater(format: PackageFormat) -> bool {
+    matches!(
+        format,
+        PackageFormat::App | PackageFormat::AppImage | PackageFormat::Nsis | PackageFormat::Wix
+    )
 }
 
 /// Finds the signature created for `path`. Only looks at the given signatures
@@ -151,7 +177,6 @@ fn artefact_url(endpoint: &Url, version: &str, path: &Path) -> crate::Result<Url
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::PackageFormat;
 
     fn config(out_dir: &Path, target: &str) -> Config {
         let mut config = Config::default();
@@ -229,5 +254,38 @@ mod tests {
                 }
             })
         );
+    }
+
+    #[test]
+    fn only_includes_formats_supported_by_the_updater() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path(), "x86_64-unknown-linux-gnu");
+        let (deb, deb_sig) = signed(dir.path(), "app.deb");
+        let (appimage, appimage_sig) = signed(dir.path(), "app.AppImage");
+        let (pacman, pacman_sig) = signed(dir.path(), "app.tar.gz");
+        let packages = [
+            PackageOutput::new(PackageFormat::Deb, vec![deb]),
+            PackageOutput::new(PackageFormat::AppImage, vec![appimage]),
+            PackageOutput::new(PackageFormat::Pacman, vec![pacman]),
+        ];
+        let signatures = [deb_sig, appimage_sig, pacman_sig];
+
+        let summary = read(summarise_outputs(&config, &packages, &signatures).unwrap());
+        assert_eq!(summary["platforms"]["linux-x86_64"]["format"], "appimage");
+    }
+
+    #[test]
+    fn uses_the_first_package_of_a_platform() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path(), "i686-pc-windows-msvc");
+        let (nsis, nsis_sig) = signed(dir.path(), "app-setup.exe");
+        let (wix, wix_sig) = signed(dir.path(), "app.msi");
+        let packages = [
+            PackageOutput::new(PackageFormat::Nsis, vec![nsis]),
+            PackageOutput::new(PackageFormat::Wix, vec![wix]),
+        ];
+
+        let summary = read(summarise_outputs(&config, &packages, &[nsis_sig, wix_sig]).unwrap());
+        assert_eq!(summary["platforms"]["windows-i686"]["format"], "nsis");
     }
 }
