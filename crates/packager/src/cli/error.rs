@@ -53,6 +53,9 @@ pub enum Error {
     /// Packaging error
     #[error(transparent)]
     Packaging(#[from] crate::Error),
+    /// More than one app would write its `latest.json` to the same directory.
+    #[error("multiple apps with an `endpoint` would overwrite each other's latest.json in {0}, set a different `out-dir` for each app or package them separately")]
+    SharedEndpointOutDir(PathBuf),
 }
 
 /// Convenient type alias of Result type for cargo-packager.

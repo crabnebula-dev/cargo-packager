@@ -325,6 +325,14 @@
           "type": "null"
         }
       ]
+    },
+    "endpoint": {
+      "description": "The URL your packages are going to be hosted at. When set, a `latest.json` file is generated\nnext to the signed packages, which can be hosted as a static endpoint for the updater.\n\nFor example, using GitHub Releases:\n`https://github.com/org/repo/releases/download/v{{version}}/{{artefact}}`\n\nThe following variables are replaced with the appropriate percent-encoded value:\n\n- `{{version}}`: The version of the app, which must be valid semver.\n- `{{artefact}}`: The file name of the package.\n\nOnly signed packages in a format supported by the updater (app, appimage, nsis and wix)\nare included. If there are several for the same platform, the first one is used.\n\nThe file only contains the platform being packaged. If you package on multiple machines,\nmerge the `platforms` object of each `latest.json` before publishing it.",
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "uri"
     }
   },
   "additionalProperties": false,

@@ -94,6 +94,8 @@ image = { version = "0.25", default-features = false, features = [
     "jpeg",
 ] }
 plist = "1"
+url = { version = "2", features = ["serde"] }
+percent-encoding = "2"
 
 [target."cfg(target_os = \"macos\")".dependencies]
 tempfile = "3"

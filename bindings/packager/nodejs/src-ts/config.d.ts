@@ -326,6 +326,25 @@ export interface Config {
    * Dmg configuration.
    */
   dmg?: DmgConfig | null;
+  /**
+   * The URL your packages are going to be hosted at. When set, a `latest.json` file is generated
+   * next to the signed packages, which can be hosted as a static endpoint for the updater.
+   *
+   * For example, using GitHub Releases:
+   * `https://github.com/org/repo/releases/download/v{{version}}/{{artefact}}`
+   *
+   * The following variables are replaced with the appropriate percent-encoded value:
+   *
+   * - `{{version}}`: The version of the app, which must be valid semver.
+   * - `{{artefact}}`: The file name of the package.
+   *
+   * Only signed packages in a format supported by the updater (app, appimage, nsis and wix)
+   * are included. If there are several for the same platform, the first one is used.
+   *
+   * The file only contains the platform being packaged. If you package on multiple machines,
+   * merge the `platforms` object of each `latest.json` before publishing it.
+   */
+  endpoint?: string | null;
 }
 /**
  * A binary to package within the final package.

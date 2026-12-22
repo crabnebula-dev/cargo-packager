@@ -74,6 +74,8 @@ pub fn package(config: &Config) -> crate::Result<Vec<PackageOutput>> {
         ));
     }
 
+    crate::summary::validate_version(config)?;
+
     let mut formats = config
         .formats
         .clone()

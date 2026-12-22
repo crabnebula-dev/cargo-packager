@@ -588,7 +588,7 @@ impl Updater {
             }
         }
 
-        let mut remote_release: Option<RemoteRelease> = None;
+        let mut remote_release: Option<(RemoteRelease, bool)> = None;
         let mut last_error: Option<Error> = None;
 
         #[cfg(feature = "rustls-tls")]
@@ -663,8 +663,25 @@ impl Updater {
                         match parsed_release {
                             Ok(release) => {
                                 log::debug!("parsed release response {release:?}");
+
+                                let should_update = match self.version_comparator.as_ref() {
+                                    Some(comparator) => {
+                                        comparator(self.current_version.clone(), release.clone())
+                                    }
+                                    None => release.version > self.current_version,
+                                };
+
+                                // the next endpoint might have a package we can install
+                                if should_update {
+                                    if let Err(err) = release.format(&self.json_target) {
+                                        log::error!("update endpoint has no usable package: {err}");
+                                        last_error = Some(err);
+                                        continue;
+                                    }
+                                }
+
                                 last_error = None;
-                                remote_release = Some(release);
+                                remote_release = Some((release, should_update));
                                 // we found a relase, break the loop
                                 break;
                             }
@@ -675,7 +692,8 @@ impl Updater {
                         }
                     } else {
                         log::error!(
-                            "update endpoint did not respond with a successful status code"
+                            "update endpoint did not respond with a successful status code ({})",
+                            res.status()
                         );
                     }
                 }
@@ -693,12 +711,7 @@ impl Updater {
         }
 
         // Extracted remote metadata
-        let release = remote_release.ok_or(Error::ReleaseNotFound)?;
-
-        let should_update = match self.version_comparator.as_ref() {
-            Some(comparator) => comparator(self.current_version.clone(), release.clone()),
-            None => release.version > self.current_version,
-        };
+        let (release, should_update) = remote_release.ok_or(Error::ReleaseNotFound)?;
 
         let update = if should_update {
             Some(Update {
@@ -1556,19 +1569,19 @@ mod tests {
         assert!(matches!(err, Error::MissingSignedMetadata));
     }
 
+    fn serve(body: &'static str) -> Url {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let endpoint = url(&format!("http://{}", server.server_addr()));
+        std::thread::spawn(move || {
+            for request in server.incoming_requests() {
+                let _ = request.respond(tiny_http::Response::from_string(body));
+            }
+        });
+        endpoint
+    }
+
     #[test]
     fn check_falls_back_when_endpoint_returns_non_json_body() {
-        fn serve(body: &'static str) -> Url {
-            let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
-            let endpoint = url(&format!("http://{}", server.server_addr()));
-            std::thread::spawn(move || {
-                for request in server.incoming_requests() {
-                    let _ = request.respond(tiny_http::Response::from_string(body));
-                }
-            });
-            endpoint
-        }
-
         let portal = serve("<html>Sign in to continue</html>");
         let release = serve(
             r#"{"version":"1.0.0","url":"https://example.com/app","signature":"sig","format":"appimage"}"#,
@@ -1591,5 +1604,40 @@ mod tests {
             update.expect("update from second endpoint").version,
             "1.0.0"
         );
+    }
+
+    #[test]
+    fn check_falls_back_when_endpoint_has_no_package_for_the_target() {
+        let check = |endpoints| {
+            UpdaterBuilder::new(
+                "0.1.0".parse().unwrap(),
+                Config {
+                    endpoints,
+                    dangerous_insecure_transport_protocol: true,
+                    ..Default::default()
+                },
+            )
+            .target("linux-x86_64")
+            .build()
+            .unwrap()
+            .check()
+        };
+        let unsupported = serve(
+            r#"{"version":"1.0.0","platforms":{"linux-x86_64":{"url":"https://example.com/app","signature":"sig","format":"pacman"}}}"#,
+        );
+        let supported = serve(
+            r#"{"version":"1.0.0","platforms":{"linux-x86_64":{"url":"https://example.com/app","signature":"sig","format":"appimage"}}}"#,
+        );
+        let current = serve(r#"{"version":"0.1.0","platforms":{}}"#);
+
+        assert!(check(vec![unsupported.clone(), supported])
+            .unwrap()
+            .is_some());
+        assert!(matches!(
+            check(vec![unsupported]),
+            Err(Error::TargetNotFound(_))
+        ));
+        // nothing to install, so the missing target does not matter
+        assert!(check(vec![current]).unwrap().is_none());
     }
 }

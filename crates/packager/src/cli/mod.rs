@@ -4,14 +4,20 @@
 
 //! The cli entry point
 
-use std::{ffi::OsString, fmt::Write, fs, path::PathBuf};
+use std::{
+    collections::HashSet,
+    ffi::OsString,
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+};
 
 use clap::{ArgAction, CommandFactory, FromArgMatches, Parser, Subcommand};
 
 use crate::{
     config::{LogLevel, PackageFormat},
-    init_tracing_subscriber, package, parse_log_level, sign_outputs_with_version, util,
-    SigningConfig,
+    init_tracing_subscriber, package, parse_log_level, sign_outputs_with_version,
+    summarise_outputs, util, SigningConfig,
 };
 
 mod config;
@@ -146,8 +152,14 @@ fn run_cli(cli: Cli) -> Result<()> {
         password: cli.password,
     });
 
+    // latest.json is only written for signed packages
+    if signing_config.is_some() {
+        ensure_unique_summary_dirs(&configs, cli_out_dir.as_deref())?;
+    }
+
     let mut outputs = Vec::new();
     let mut signatures = Vec::new();
+    let mut summaries = Vec::new();
     for (config_dir, mut config) in configs {
         tracing::trace!(config = ?config);
 
@@ -195,7 +207,10 @@ fn run_cli(cli: Cli) -> Result<()> {
         if let Some(signing_config) = &signing_config {
             let s =
                 sign_outputs_with_version(signing_config, &mut packages, Some(&config.version))?;
+            summaries.extend(summarise_outputs(&config, &packages, &s)?);
             signatures.extend(s);
+        } else if config.endpoint.is_some() {
+            tracing::warn!("Not writing latest.json because the packages are not signed");
         }
 
         outputs.extend(packages);
@@ -205,6 +220,7 @@ fn run_cli(cli: Cli) -> Result<()> {
     let outputs = outputs
         .into_iter()
         .flat_map(|o| o.paths)
+        .chain(summaries)
         .collect::<Vec<_>>();
 
     // print information when finished
@@ -238,6 +254,34 @@ fn run_cli(cli: Cli) -> Result<()> {
         );
     }
 
+    Ok(())
+}
+
+/// Each app writes its own `latest.json`, so apps with an endpoint cannot share an output directory.
+fn ensure_unique_summary_dirs(
+    configs: &[(Option<PathBuf>, crate::Config)],
+    cli_out_dir: Option<&Path>,
+) -> Result<()> {
+    let mut dirs = HashSet::new();
+    for (config_path, config) in configs {
+        if config.endpoint.is_none() {
+            continue;
+        }
+
+        let out_dir = cli_out_dir.unwrap_or(&config.out_dir);
+        // relative paths are resolved from the directory of the config file
+        let dir = match config_path.as_deref().and_then(Path::parent) {
+            Some(parent) => parent.join(out_dir),
+            None => out_dir.to_path_buf(),
+        };
+        let dir = std::path::absolute(&dir).map_err(|e| Error::IoWithPath(dir.clone(), e))?;
+        // the directory might not exist yet
+        let dir = dunce::canonicalize(&dir).unwrap_or(dir);
+
+        if !dirs.insert(dir.clone()) {
+            return Err(Error::SharedEndpointOutDir(dir));
+        }
+    }
     Ok(())
 }
 
@@ -279,4 +323,50 @@ where
     }
 
     run_cli(cli)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(path: &str, out_dir: &str, endpoint: bool) -> (Option<PathBuf>, crate::Config) {
+        let mut config = crate::Config::default();
+        config.out_dir = out_dir.into();
+        config.endpoint = endpoint.then(|| "https://example.com/{{artefact}}".parse().unwrap());
+        (Some(path.into()), config)
+    }
+
+    #[test]
+    fn apps_with_endpoint_cannot_share_the_out_dir() {
+        let shared = "/ws/target/release";
+        let check = |apps: &[_], out_dir| ensure_unique_summary_dirs(apps, out_dir);
+
+        assert!(matches!(
+            check(
+                &[
+                    app("/ws/a/Cargo.toml", shared, true),
+                    app("/ws/b/Cargo.toml", shared, true)
+                ],
+                None
+            ),
+            Err(Error::SharedEndpointOutDir(_))
+        ));
+        // only one of them writes a latest.json
+        assert!(check(
+            &[
+                app("/ws/a/Cargo.toml", shared, true),
+                app("/ws/b/Cargo.toml", shared, false)
+            ],
+            None
+        )
+        .is_ok());
+
+        // relative to each config
+        let relative = [
+            app("/ws/a/Packager.toml", "dist", true),
+            app("/ws/b/Packager.toml", "dist", true),
+        ];
+        assert!(check(&relative, None).is_ok());
+        assert!(check(&relative, Some(Path::new("/ws/out"))).is_err());
+    }
 }

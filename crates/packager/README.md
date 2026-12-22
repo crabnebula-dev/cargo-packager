@@ -60,6 +60,23 @@ By default, the packager doesn't build your application, so if your app requires
 By default, the packager looks for binaries built using the `debug` profile, if your `beforePackagingCommand` builds your app using `cargo build --release`, you will also need to
 run the packager in release mode `cargo packager --release`, otherwise, if you have a custom cargo profile, you will need to specify it using `--profile` cli arg `cargo packager --profile custom-release-profile`.
 
+### Updater endpoint
+
+If you use [cargo-packager-updater](https://docs.rs/cargo-packager-updater), set `endpoint` to the URL your packages are going to be hosted at and sign your packages to generate a `latest.json` file that can be hosted as a static updater endpoint:
+
+```toml
+[package.metadata.packager]
+endpoint = "https://github.com/org/repo/releases/download/v{{version}}/{{artefact}}"
+```
+
+The updater can then use `https://github.com/org/repo/releases/latest/download/latest.json`. GitHub renames release assets with special characters such as spaces, so avoid them in the product name when hosting your packages there.
+
+Each run only includes the platform it packaged. When you package on multiple machines, merge the files before publishing them, for example using [jq](https://jqlang.org):
+
+```sh
+jq -s '.[0] + { platforms: (map(.platforms) | add) }' artifacts/*/latest.json > latest.json
+```
+
 ### Library
 
 This crate is also published to crates.io as a library that you can integrate into your tooling, just make sure to disable the default-feature flags.
