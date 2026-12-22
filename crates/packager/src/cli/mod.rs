@@ -202,7 +202,7 @@ fn run_cli(cli: Cli) -> Result<()> {
         }
 
         // build summary
-        summaries.push(summarise_outputs(&config, &mut packages)?);
+        summaries.extend(summarise_outputs(&config, &mut packages)?);
 
         outputs.extend(packages);
     }
@@ -211,7 +211,7 @@ fn run_cli(cli: Cli) -> Result<()> {
     let outputs = outputs
         .into_iter()
         .flat_map(|o| o.paths)
-        .chain(summaries.into_iter())
+        .chain(summaries)
         .collect::<Vec<_>>();
 
     // print information when finished

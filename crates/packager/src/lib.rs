@@ -276,11 +276,17 @@ pub fn sign_outputs_with_version(
     Ok(signatures)
 }
 
-/// Create a `latest.json` output summarising the built packages
+/// Create a `latest.json` output summarising the built packages.
+///
+/// Returns `None` without writing anything if [`Config::endpoint`] is not set.
 pub fn summarise_outputs(
     config: &Config,
     packages: &mut Vec<PackageOutput>,
-) -> crate::Result<PathBuf> {
+) -> crate::Result<Option<PathBuf>> {
+    if config.endpoint.is_none() {
+        return Ok(None);
+    }
+
     #[derive(Debug, Clone, Serialize)]
     struct InnerRemoteRelease {
         version: String,
@@ -325,7 +331,7 @@ pub fn summarise_outputs(
 
     tracing::info!("Finished summarising at:\n{}", summary_path.display());
 
-    Ok(summary_path)
+    Ok(Some(summary_path))
 }
 
 /// Package an app using the specified config.
