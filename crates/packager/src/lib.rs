@@ -264,7 +264,8 @@ pub fn sign_outputs_with_version(
 /// Package an app using the specified config.
 /// Then signs the generated packages.
 ///
-/// This is similar to calling `sign_outputs(signing_config, package(config)?)`
+/// This is similar to calling `sign_outputs(signing_config, package(config)?)`,
+/// but it also writes `latest.json` if [`Config::endpoint`] is set. See [`summarise_outputs`].
 ///
 /// Returns a tuple of list of packages and list of signatures.
 #[tracing::instrument(level = "trace")]
@@ -275,5 +276,6 @@ pub fn package_and_sign(
     let mut packages = package(config)?;
     let signatures =
         sign_outputs_with_version(signing_config, &mut packages, Some(&config.version))?;
+    summarise_outputs(config, &packages, &signatures)?;
     Ok((packages, signatures))
 }
