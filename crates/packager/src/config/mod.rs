@@ -1762,19 +1762,22 @@ pub struct Config {
     pub nsis: Option<NsisConfig>,
     /// Dmg configuration.
     pub dmg: Option<DmgConfig>,
-    /// When set, a summary `latest.json` build artefact will be generated which can be
-    /// hosted alongside other build artefacts as an endpoint for the updater, including
-    /// meta data about the version and URL's to point at each of the other build artefacts.
+    /// The URL your packages are going to be hosted at. When set, a `latest.json` file is generated
+    /// next to the signed packages, which can be hosted as a static endpoint for the updater.
     ///
-    /// Specifically, this URL specifies where these build artefacts are hosted. For example,
-    /// a using Github Releases: `https://github.com/org/repo/releases/download/v{{version}}/{{artefact}}`
+    /// For example, using GitHub Releases:
+    /// `https://github.com/org/repo/releases/download/v{{version}}/{{artefact}}`
     ///
-    /// Each endpoint optionally could have `{{version}}` or `{{artefact}}`
-    /// which will be detected and replaced with the appropriate value
+    /// The following variables are replaced with the appropriate percent-encoded value:
     ///
-    /// - `{{version}}`: The version of the app which is being packaged
-    /// - `{{artefact}}`: The file name of the particular build artefact
-    ///     One URL is produced per build artefact.
+    /// - `{{version}}`: The version of the app, which must be valid semver.
+    /// - `{{artefact}}`: The file name of the package.
+    ///
+    /// Only signed packages in a format supported by the updater (app, appimage, nsis and wix)
+    /// are included. If there are several for the same platform, the first one is used.
+    ///
+    /// The file only contains the platform being packaged. If you package on multiple machines,
+    /// merge the `platforms` object of each `latest.json` before publishing it.
     pub endpoint: Option<Url>,
 }
 
@@ -1836,7 +1839,7 @@ impl Config {
         })
     }
 
-    /// Returns the operating system for the package to be built (e.g. "linux", "macos " or "windows").
+    /// Returns the operating system for the package to be built (e.g. "linux", "macos" or "windows").
     pub fn target_os(&self) -> Option<&str> {
         let target = self.target_triple();
         if target.contains("windows") {
