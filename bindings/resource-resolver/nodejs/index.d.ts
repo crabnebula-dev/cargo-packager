@@ -19,4 +19,4 @@ export const enum PackageFormat {
   AppImage = "AppImage",
 }
 /** Retrieve the resource path of your app, packaged with cargo packager. */
-export function resourcesDir(packageFormat: PackageFormat): string;
+export declare function resourcesDir(packageFormat: PackageFormat): string;

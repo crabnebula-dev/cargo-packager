@@ -36,18 +36,41 @@ pub struct DebIcon {
     pub path: PathBuf,
 }
 
+pub(crate) fn desktop_entry_name(config: &Config) -> crate::Result<String> {
+    let entry_name = if let Some(name) = config
+        .linux()
+        .and_then(|linux| linux.desktop_file_name.as_deref())
+    {
+        name.to_owned()
+    } else if let Some(identifier) = &config.identifier {
+        identifier.clone()
+    } else {
+        config.main_binary_name()?
+    };
+
+    if entry_name.is_empty()
+        || !entry_name
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'_' | b'-'))
+    {
+        return Err(crate::Error::InvalidDesktopFileName(entry_name));
+    }
+
+    Ok(entry_name)
+}
+
 /// Generate the icon files and store them under the `data_dir`.
 #[tracing::instrument(level = "trace", skip(config))]
 fn generate_icon_files(config: &Config, data_dir: &Path) -> crate::Result<BTreeSet<DebIcon>> {
     let hicolor_dir = data_dir.join("usr/share/icons/hicolor");
-    let main_binary_name = config.main_binary_name()?;
+    let entry_name = desktop_entry_name(config)?;
     let get_dest_path = |width: u32, height: u32, is_high_density: bool| {
         hicolor_dir.join(format!(
             "{}x{}{}/apps/{}.png",
             width,
             height,
             if is_high_density { "@2" } else { "" },
-            main_binary_name
+            entry_name
         ))
     };
     let mut icons_set = BTreeSet::new();
@@ -93,7 +116,8 @@ fn generate_icon_files(config: &Config, data_dir: &Path) -> crate::Result<BTreeS
 #[tracing::instrument(level = "trace", skip(config))]
 fn generate_desktop_file(config: &Config, data_dir: &Path) -> crate::Result<()> {
     let bin_name = config.main_binary_name()?;
-    let desktop_file_name = format!("{bin_name}.desktop");
+    let entry_name = desktop_entry_name(config)?;
+    let desktop_file_name = format!("{entry_name}.desktop");
     let desktop_file_path = data_dir
         .join("usr/share/applications")
         .join(desktop_file_name);
@@ -174,7 +198,7 @@ fn generate_desktop_file(config: &Config, data_dir: &Path) -> crate::Result<()> 
             comment: config.description.as_deref(),
             exec: &bin_name_exec,
             exec_arg,
-            icon: &bin_name,
+            icon: &entry_name,
             name: config.product_name.as_str(),
             mime_type,
         },
@@ -290,6 +314,36 @@ pub fn copy_custom_files(files: &HashMap<String, String>, data_dir: &Path) -> cr
     Ok(())
 }
 
+fn package_name(config: &Config) -> String {
+    config
+        .deb()
+        .and_then(|deb| deb.package_name.clone())
+        .unwrap_or_else(|| AsKebabCase(&config.product_name).to_string())
+}
+
+/// Converts a semver version to a Debian one.
+///
+/// `~` marks a pre-release so that `1.0.0~beta.1` sorts before `1.0.0`.
+/// Hyphens inside the pre-release or build metadata become dots, because
+/// dpkg reads a hyphen as the start of the Debian revision.
+fn debian_version(version: &str) -> String {
+    match semver::Version::parse(version) {
+        Ok(v) if !v.pre.is_empty() || !v.build.is_empty() => {
+            let mut deb_ver = format!("{}.{}.{}", v.major, v.minor, v.patch);
+            if !v.pre.is_empty() {
+                deb_ver.push('~');
+                deb_ver.push_str(&v.pre.as_str().replace('-', "."));
+            }
+            if !v.build.is_empty() {
+                deb_ver.push('+');
+                deb_ver.push_str(&v.build.as_str().replace('-', "."));
+            }
+            deb_ver
+        }
+        _ => version.to_string(),
+    }
+}
+
 /// Generates the debian control file and stores it under the `control_dir`.
 #[tracing::instrument(level = "trace", skip(config))]
 fn generate_control_file(
@@ -303,13 +357,10 @@ fn generate_control_file(
     let dest_path = control_dir.join("control");
     let mut file = util::create_file(&dest_path)?;
 
-    let pkg_name = config
-        .deb()
-        .and_then(|deb| deb.package_name.clone())
-        .unwrap_or_else(|| AsKebabCase(&config.product_name).to_string());
+    let pkg_name = package_name(config);
 
     writeln!(file, "Package: {pkg_name}")?;
-    writeln!(file, "Version: {}", config.version)?;
+    writeln!(file, "Version: {}", debian_version(&config.version))?;
     writeln!(file, "Architecture: {arch}")?;
     // Installed-Size must be divided by 1024, see https://www.debian.org/doc/debian-policy/ch-controlfields.html#installed-size
     writeln!(file, "Installed-Size: {}", get_size(data_dir)? / 1024)?;
@@ -458,7 +509,7 @@ pub(crate) fn package(ctx: &Context) -> crate::Result<Vec<PathBuf>> {
     let intermediates_path = intermediates_path.join("deb");
     util::create_clean_dir(&intermediates_path)?;
 
-    let deb_base_name = format!("{}_{}_{}", config.main_binary_name()?, config.version, arch);
+    let deb_base_name = format!("{}_{}_{}", package_name(config), config.version, arch);
     let deb_name = format!("{deb_base_name}.deb");
 
     let deb_dir = intermediates_path.join(&deb_base_name);
@@ -503,4 +554,31 @@ pub(crate) fn package(ctx: &Context) -> crate::Result<Vec<PathBuf>> {
         &deb_path,
     )?;
     Ok(vec![deb_path])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_file_version_sorts_prereleases_before_the_release() {
+        for (version, expected) in [
+            ("1.0.0", "1.0.0"),
+            ("1.0.0-beta.1", "1.0.0~beta.1"),
+            ("1.0.0-rc-1+build.5", "1.0.0~rc.1+build.5"),
+            ("1.0.0+build-5", "1.0.0+build.5"),
+            ("1.0-beta", "1.0-beta"),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut config = Config::default();
+            config.product_name = "app".into();
+            config.version = version.into();
+
+            generate_control_file(&config, "amd64", dir.path(), dir.path()).unwrap();
+
+            let control = fs::read_to_string(dir.path().join("control")).unwrap();
+            let line = format!("Version: {expected}");
+            assert!(control.lines().any(|l| l == line), "{version}: {control}");
+        }
+    }
 }

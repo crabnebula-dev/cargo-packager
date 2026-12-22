@@ -488,6 +488,10 @@ pub struct PacmanConfig {
     pub replaces: Option<Vec<String>>,
     /// Source of the package to be stored at PKGBUILD.
     /// PKGBUILD is a bash script, so version can be referred as ${pkgver}
+    ///
+    /// Note that for pre-releases `${pkgver}` differs from the configured version,
+    /// which is the one used in the package file name:
+    /// `1.0.0-beta.1` becomes `1.0.0beta.1`, since pacman does not allow hyphens.
     pub source: Option<Vec<String>>,
 }
 
@@ -865,6 +869,13 @@ pub struct LinuxConfig {
         alias = "generate_desktop_entry"
     )]
     pub generate_desktop_entry: bool,
+    /// Filename stem for generated Linux desktop entries and icons.
+    ///
+    /// Defaults to the application identifier, or the main binary name if no identifier is set.
+    /// Must be non-empty and contain only ASCII letters, digits, `.`, `_`, or `-`.
+    #[serde(alias = "desktop-file-name", alias = "desktop_file_name")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = r"^[a-zA-Z0-9-_\.]*$")))]
+    pub desktop_file_name: Option<String>,
 }
 
 /// A wix language.
@@ -1628,7 +1639,10 @@ pub struct Config {
     #[serde(default = "default_true")]
     pub(crate) enabled: bool,
     /// The package's product name, for example "My Awesome App".
+    ///
+    /// It is used in file names, so it must not contain any of the characters `/ \ : * ? " < > |`.
     #[serde(default, alias = "product-name", alias = "product_name")]
+    #[cfg_attr(feature = "schema", schemars(regex(pattern = r#"^[^/\\:*?"<>|]*$"#)))]
     pub product_name: String,
     /// The package's version.
     #[serde(default)]

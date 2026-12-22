@@ -158,6 +158,8 @@ export interface Config {
   enabled?: boolean;
   /**
    * The package's product name, for example "My Awesome App".
+   *
+   * It is used in file names, so it must not contain any of the characters `/ \ : * ? " < > |`.
    */
   productName?: string;
   /**
@@ -491,6 +493,13 @@ export interface LinuxConfig {
    * Flag to indicate if desktop entry should be generated.
    */
   generateDesktopEntry?: boolean;
+  /**
+   * Filename stem for generated Linux desktop entries and icons.
+   *
+   * Defaults to the application identifier, or the main binary name if no identifier is set.
+   * Must be non-empty and contain only ASCII letters, digits, `.`, `_`, or `-`.
+   */
+  desktopFileName?: string | null;
 }
 /**
  * The Linux Debian configuration.
@@ -640,6 +649,10 @@ export interface PacmanConfig {
   /**
    * Source of the package to be stored at PKGBUILD.
    * PKGBUILD is a bash script, so version can be referred as ${pkgver}
+   *
+   * Note that for pre-releases `${pkgver}` differs from the configured version,
+   * which is the one used in the package file name:
+   * `1.0.0-beta.1` becomes `1.0.0beta.1`, since pacman does not allow hyphens.
    */
   source?: string[] | null;
 }

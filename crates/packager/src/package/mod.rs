@@ -87,6 +87,16 @@ pub struct PackageOutputSummary {
 /// Package an app using the specified config.
 #[tracing::instrument(level = "trace", skip(config))]
 pub fn package(config: &Config) -> crate::Result<Vec<PackageOutput>> {
+    // the product name is used in file names
+    if config
+        .product_name
+        .contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+    {
+        return Err(crate::Error::InvalidProductName(
+            config.product_name.clone(),
+        ));
+    }
+
     let mut formats = config
         .formats
         .clone()
@@ -372,4 +382,23 @@ fn build_package_summary(
         // No endpoint has been configured, so no summary is outputted
         None
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rejects_product_names_with_characters_not_allowed_in_file_names() {
+        for name in [
+            "A/B", "A\\B", "Foo: Pro", "A*", "A?", "A\"B", "A<B", "A>B", "A|B",
+        ] {
+            let mut config = Config::default();
+            config.product_name = name.into();
+            assert!(
+                matches!(package(&config), Err(crate::Error::InvalidProductName(n)) if n == name),
+                "{name}"
+            );
+        }
+    }
 }

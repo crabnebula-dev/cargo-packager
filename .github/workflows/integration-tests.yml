@@ -59,12 +59,19 @@ jobs:
           cd bindings/packager/nodejs
           pnpm test
         timeout-minutes: 15
-      - name: install fuse
+      - name: install fuse and Xvfb
         if: matrix.platform == 'ubuntu-latest'
         run: |
           sudo apt-get update
-          sudo apt-get install -y fuse libfuse2
-      - name: updater integration tests
+          sudo apt-get install -y fuse libfuse2 xvfb
+      - name: updater integration tests (Linux)
+        if: matrix.platform == 'ubuntu-latest'
+        run: |
+          cd bindings/updater/nodejs
+          xvfb-run -a pnpm test
+        timeout-minutes: 15
+      - name: updater integration tests (macOS and Windows)
+        if: matrix.platform != 'ubuntu-latest'
         run: |
           cd bindings/updater/nodejs
           pnpm test

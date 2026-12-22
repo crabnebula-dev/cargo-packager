@@ -24,8 +24,9 @@
       "default": true
     },
     "productName": {
-      "description": "The package's product name, for example \"My Awesome App\".",
+      "description": "The package's product name, for example \"My Awesome App\".\n\nIt is used in file names, so it must not contain any of the characters `/ \\ : * ? \" < > |`.",
       "type": "string",
+      "pattern": "^[^/\\\\:*?\"<>|]*$",
       "default": ""
     },
     "version": {
@@ -781,6 +782,14 @@
           "description": "Flag to indicate if desktop entry should be generated.",
           "type": "boolean",
           "default": true
+        },
+        "desktopFileName": {
+          "description": "Filename stem for generated Linux desktop entries and icons.\n\nDefaults to the application identifier, or the main binary name if no identifier is set.\nMust be non-empty and contain only ASCII letters, digits, `.`, `_`, or `-`.",
+          "type": [
+            "string",
+            "null"
+          ],
+          "pattern": "^[a-zA-Z0-9-_\\.]*$"
         }
       },
       "additionalProperties": false
@@ -970,7 +979,7 @@
           }
         },
         "source": {
-          "description": "Source of the package to be stored at PKGBUILD.\nPKGBUILD is a bash script, so version can be referred as ${pkgver}",
+          "description": "Source of the package to be stored at PKGBUILD.\nPKGBUILD is a bash script, so version can be referred as ${pkgver}\n\nNote that for pre-releases `${pkgver}` differs from the configured version,\nwhich is the one used in the package file name:\n`1.0.0-beta.1` becomes `1.0.0beta.1`, since pacman does not allow hyphens.",
           "type": [
             "array",
             "null"
