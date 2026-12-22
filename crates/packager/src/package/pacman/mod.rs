@@ -161,7 +161,7 @@ fn format_pkgbuild_array(items: &[String]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Dependencies, PacmanConfig};
+    use crate::config::{Binary, Dependencies, PacmanConfig};
     use std::os::unix::fs::symlink;
     use std::process::Command;
 
@@ -333,5 +333,80 @@ mod tests {
             .file_type()
             .is_symlink());
         assert!(!pkgdir.join("my-app_1.0.0_x86_64.tar.gz").exists());
+    }
+
+    #[test]
+    fn package_archive_installs_through_generated_pkgbuild() {
+        let dir = tempfile::tempdir().unwrap();
+        let bin_path = dir.path().join("my-app");
+        fs::write(&bin_path, b"bin").unwrap();
+        let conf_path = dir.path().join("app.conf");
+        fs::write(&conf_path, b"conf").unwrap();
+        let out_dir = dir.path().join("out");
+
+        let mut config = Config::default();
+        config.product_name = "My App".into();
+        config.version = "1.0.0".into();
+        config.binaries = vec![Binary::new(&bin_path).main(true)];
+        config.out_dir = out_dir.clone();
+        config.pacman = Some(PacmanConfig::new().files([(
+            conf_path.display().to_string(),
+            "/etc/my-app/app.conf".to_string(),
+        )]));
+
+        let ctx = Context {
+            config,
+            intermediates_path: out_dir.join(".cargo-packager"),
+            tools_path: dir.path().join("tools"),
+        };
+        let packages = package(&ctx).unwrap();
+        let [archive_path] = packages.as_slice() else {
+            panic!("expected a single package, got {packages:?}");
+        };
+
+        let open_archive = || {
+            tar::Archive::new(flate2::read::GzDecoder::new(
+                File::open(archive_path).unwrap(),
+            ))
+        };
+        for entry in open_archive().entries().unwrap() {
+            let path = entry.unwrap().path().unwrap().into_owned();
+            assert!(
+                path.starts_with("data"),
+                "{} is outside of data/",
+                path.display()
+            );
+        }
+
+        // Mimic makepkg, which links the source archive in `$srcdir` and extracts it there.
+        let srcdir = dir.path().join("src");
+        let pkgdir = dir.path().join("pkg");
+        fs::create_dir_all(&srcdir).unwrap();
+        fs::create_dir_all(&pkgdir).unwrap();
+        symlink(archive_path, srcdir.join(archive_path.file_name().unwrap())).unwrap();
+        open_archive().unpack(&srcdir).unwrap();
+
+        let status = Command::new("bash")
+            .arg("-c")
+            .arg("set -euo pipefail; source \"$1\"; package")
+            .arg("_")
+            .arg(archive_path.with_file_name("PKGBUILD"))
+            .env("srcdir", &srcdir)
+            .env("pkgdir", &pkgdir)
+            .status()
+            .unwrap();
+        assert!(status.success());
+
+        assert_eq!(fs::read(pkgdir.join("usr/bin/my-app")).unwrap(), b"bin");
+        assert_eq!(
+            fs::read(pkgdir.join("etc/my-app/app.conf")).unwrap(),
+            b"conf"
+        );
+        let mut root_entries: Vec<_> = fs::read_dir(&pkgdir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        root_entries.sort();
+        assert_eq!(root_entries, ["etc", "usr"]);
     }
 }
