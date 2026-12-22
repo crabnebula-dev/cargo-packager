@@ -76,12 +76,13 @@
 #![cfg_attr(doc_cfg, feature(doc_cfg))]
 #![deny(missing_docs)]
 
-use std::{collections::HashMap, fs::File, io::Write, path::PathBuf};
+use std::{io::Write, path::PathBuf};
 
 mod codesign;
 mod error;
 mod package;
 mod shell;
+mod summary;
 mod util;
 
 #[cfg(feature = "cli")]
@@ -93,13 +94,11 @@ pub mod sign;
 pub use config::{Config, PackageFormat};
 pub use error::{Error, Result};
 use flate2::{write::GzEncoder, Compression};
-use serde::Serialize;
 pub use sign::SigningConfig;
 
 pub use package::{package, PackageOutput};
+pub use summary::summarise_outputs;
 use util::PathExt;
-
-use crate::package::PackageOutputSummary;
 
 #[cfg(feature = "cli")]
 fn parse_log_level(verbose: u8) -> tracing::Level {
@@ -255,83 +254,11 @@ pub fn sign_outputs_with_version(
             } else {
                 path
             };
-
-            let sig_file = sign::sign_file_with_version(config, path, version)?;
-
-            // Add signature to package summary
-            if let Some(summary) = &mut package.summary {
-                tracing::debug!(
-                    summary.platform,
-                    "setting the signature of this packages' output summary (for latest.json)"
-                );
-                let signature = std::fs::read_to_string(&sig_file)
-                    .map_err(|e| Error::IoWithPath(sig_file.clone(), e))?;
-                summary.signature = Some(signature);
-            }
-
-            signatures.push(sig_file);
+            signatures.push(sign::sign_file_with_version(config, path, version)?);
         }
     }
 
     Ok(signatures)
-}
-
-/// Create a `latest.json` output summarising the built packages.
-///
-/// Returns `None` without writing anything if [`Config::endpoint`] is not set.
-pub fn summarise_outputs(
-    config: &Config,
-    packages: &mut Vec<PackageOutput>,
-) -> crate::Result<Option<PathBuf>> {
-    if config.endpoint.is_none() {
-        return Ok(None);
-    }
-
-    #[derive(Debug, Clone, Serialize)]
-    struct InnerRemoteRelease {
-        version: String,
-        notes: Option<String>,
-        pub_date: Option<String>,
-        platforms: Option<HashMap<String, PackageOutputSummary>>,
-    }
-
-    //Collect releases
-    let mut platforms = HashMap::with_capacity(packages.len());
-
-    for package in packages {
-        if let Some(summary) = package.summary.clone() {
-            if summary.signature.is_none() {
-                tracing::warn!(
-                    summary.platform,
-                    "package summary is missing its' signature"
-                );
-            }
-
-            platforms.insert(summary.platform.clone(), summary);
-        }
-    }
-
-    // Write latest.json
-    let release = InnerRemoteRelease {
-        version: config.version.clone(),
-        notes: None,
-        pub_date: Some(
-            time::OffsetDateTime::now_utc()
-                .format(&time::format_description::well_known::Rfc3339)
-                .unwrap(),
-        ),
-        platforms: Some(platforms),
-    };
-
-    //Write it to the file
-    let summary_path = config.out_dir().join("latest.json");
-    let summary_file = File::create(summary_path.clone())?;
-
-    serde_json::to_writer_pretty(summary_file, &release)?;
-
-    tracing::info!("Finished summarising at:\n{}", summary_path.display());
-
-    Ok(Some(summary_path))
 }
 
 /// Package an app using the specified config.

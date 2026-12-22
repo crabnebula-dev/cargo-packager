@@ -196,13 +196,11 @@ fn run_cli(cli: Cli) -> Result<()> {
         if let Some(signing_config) = &signing_config {
             let s =
                 sign_outputs_with_version(signing_config, &mut packages, Some(&config.version))?;
+            summaries.extend(summarise_outputs(&config, &packages, &s)?);
             signatures.extend(s);
-        } else {
-            tracing::debug!("skipping signing step because signing_config was not found");
+        } else if config.endpoint.is_some() {
+            tracing::warn!("Not writing latest.json because the packages are not signed");
         }
-
-        // build summary
-        summaries.extend(summarise_outputs(&config, &mut packages)?);
 
         outputs.extend(packages);
     }

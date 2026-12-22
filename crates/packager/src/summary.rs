@@ -1,0 +1,233 @@
+// Copyright 2023-2023 CrabNebula Ltd.
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: MIT
+
+//! Generates the `latest.json` summary consumed by the updater.
+
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::{Path, PathBuf},
+};
+
+use serde::Serialize;
+use url::Url;
+
+use crate::{util::PathExt, Config, Error, PackageOutput};
+
+#[derive(Debug, Serialize)]
+struct Summary<'a> {
+    version: &'a str,
+    pub_date: String,
+    platforms: BTreeMap<String, PlatformSummary>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct PlatformSummary {
+    url: Url,
+    signature: String,
+    format: &'static str,
+}
+
+/// Create a `latest.json` output summarising the signed packages.
+///
+/// `signatures` are the paths returned by [`sign_outputs_with_version`](crate::sign_outputs_with_version).
+/// Packages without a signature are left out because the updater cannot install them.
+///
+/// Returns `None` without writing anything if [`Config::endpoint`] is not set
+/// or if there is no package to include.
+pub fn summarise_outputs(
+    config: &Config,
+    packages: &[PackageOutput],
+    signatures: &[PathBuf],
+) -> crate::Result<Option<PathBuf>> {
+    let Some(endpoint) = &config.endpoint else {
+        return Ok(None);
+    };
+
+    let mut platforms = BTreeMap::new();
+
+    for package in packages {
+        let format = package.format.short_name();
+
+        let signed = package
+            .paths
+            .iter()
+            .filter_map(|path| Some((path, find_signature(path, signatures)?)))
+            .collect::<Vec<_>>();
+        let (path, signature_path) = match signed.as_slice() {
+            [signed] => *signed,
+            [] => {
+                tracing::warn!("Skipping {format} in latest.json because it is not signed");
+                continue;
+            }
+            _ => {
+                tracing::warn!(
+                    "Skipping {format} in latest.json because it produced more than one package"
+                );
+                continue;
+            }
+        };
+
+        let Some(platform) = platform(config) else {
+            tracing::warn!(
+                "Skipping {format} in latest.json because the updater does not support the target {}",
+                config.target_triple()
+            );
+            continue;
+        };
+
+        let summary = PlatformSummary {
+            url: artefact_url(endpoint, &config.version, path)?,
+            signature: fs::read_to_string(signature_path)
+                .map_err(|e| Error::IoWithPath(signature_path.to_path_buf(), e))?,
+            format,
+        };
+        platforms.insert(platform, summary);
+    }
+
+    if platforms.is_empty() {
+        tracing::warn!("Not writing latest.json because there are no packages to include");
+        return Ok(None);
+    }
+
+    let summary = Summary {
+        version: &config.version,
+        pub_date: time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .expect("failed to format the current date"),
+        platforms,
+    };
+
+    let path = config.out_dir().join("latest.json");
+    fs::write(&path, serde_json::to_string_pretty(&summary)?)
+        .map_err(|e| Error::IoWithPath(path.clone(), e))?;
+
+    Ok(Some(path))
+}
+
+/// Finds the signature created for `path`. Only looks at the given signatures
+/// so a stale `.sig` file from an earlier run is never used.
+fn find_signature<'a>(path: &Path, signatures: &'a [PathBuf]) -> Option<&'a Path> {
+    let expected = dunce::canonicalize(path)
+        .ok()?
+        .with_additional_extension("sig");
+    signatures
+        .iter()
+        .find(|signature| **signature == expected)
+        .map(PathBuf::as_path)
+}
+
+/// The key the updater uses to look up the target we are packaging for.
+fn platform(config: &Config) -> Option<String> {
+    let os = config.target_os()?;
+    let arch = match config.target_arch().ok()? {
+        "x86" => "i686",
+        "arm" => "armv7",
+        arch @ ("x86_64" | "aarch64") => arch,
+        _ => return None,
+    };
+    Some(format!("{os}-{arch}"))
+}
+
+fn artefact_url(endpoint: &Url, version: &str, path: &Path) -> crate::Result<Url> {
+    let artefact = path
+        .file_name()
+        .ok_or_else(|| Error::FailedToExtractFilename(path.to_path_buf()))?
+        .to_string_lossy();
+
+    endpoint
+        .to_string()
+        // url::Url automatically url-encodes the path components
+        .replace("%7B%7Bversion%7D%7D", version)
+        .replace("%7B%7Bartefact%7D%7D", &artefact)
+        // but not query parameters
+        .replace("{{version}}", version)
+        .replace("{{artefact}}", &artefact)
+        .parse()
+        .map_err(Into::into)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PackageFormat;
+
+    fn config(out_dir: &Path, target: &str) -> Config {
+        let mut config = Config::default();
+        config.version = "1.0.0".into();
+        config.out_dir = out_dir.to_path_buf();
+        config.target_triple = Some(target.into());
+        config.endpoint = Some(
+            "https://example.com/v{{version}}/{{artefact}}"
+                .parse()
+                .unwrap(),
+        );
+        config
+    }
+
+    /// Creates an artefact and its signature.
+    fn signed(dir: &Path, name: &str) -> (PathBuf, PathBuf) {
+        let dir = dunce::canonicalize(dir).unwrap();
+        let path = dir.join(name);
+        let signature = dir.join(format!("{name}.sig"));
+        fs::write(&path, name).unwrap();
+        fs::write(&signature, format!("signature of {name}")).unwrap();
+        (path, signature)
+    }
+
+    fn read(path: Option<PathBuf>) -> serde_json::Value {
+        serde_json::from_slice(&fs::read(path.expect("no latest.json")).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn writes_nothing_without_endpoint() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = config(dir.path(), "x86_64-unknown-linux-gnu");
+        config.endpoint = None;
+        let (path, signature) = signed(dir.path(), "app.AppImage");
+        let packages = [PackageOutput::new(PackageFormat::AppImage, vec![path])];
+
+        assert!(summarise_outputs(&config, &packages, &[signature])
+            .unwrap()
+            .is_none());
+        assert!(!dir.path().join("latest.json").exists());
+    }
+
+    #[test]
+    fn skips_unsigned_packages() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path(), "x86_64-unknown-linux-gnu");
+        // the signature file exists but was not created by this run
+        let (path, _) = signed(dir.path(), "app.AppImage");
+        let packages = [PackageOutput::new(PackageFormat::AppImage, vec![path])];
+
+        assert!(summarise_outputs(&config, &packages, &[])
+            .unwrap()
+            .is_none());
+        assert!(!dir.path().join("latest.json").exists());
+    }
+
+    #[test]
+    fn points_macos_at_the_signed_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path(), "aarch64-apple-darwin");
+        let app = dir.path().join("App.app");
+        fs::create_dir(&app).unwrap();
+        let (archive, signature) = signed(dir.path(), "App.app.tar.gz");
+        let packages = [PackageOutput::new(PackageFormat::App, vec![app, archive])];
+
+        let summary = read(summarise_outputs(&config, &packages, &[signature]).unwrap());
+        assert_eq!(summary["version"], "1.0.0");
+        assert_eq!(
+            summary["platforms"],
+            serde_json::json!({
+                "macos-aarch64": {
+                    "url": "https://example.com/v1.0.0/App.app.tar.gz",
+                    "signature": "signature of App.app.tar.gz",
+                    "format": "app",
+                }
+            })
+        );
+    }
+}
