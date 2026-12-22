@@ -80,13 +80,14 @@ pub fn summarise_outputs(
             }
         };
 
-        let Some(platform) = platform(config) else {
+        let targets = platforms_for_target(config);
+        if targets.is_empty() {
             tracing::warn!(
                 "Skipping {format} in latest.json because the updater does not support the target {}",
                 config.target_triple()
             );
             continue;
-        };
+        }
 
         let summary = PlatformSummary {
             url: artefact_url(endpoint, &config.version, path)?,
@@ -95,15 +96,17 @@ pub fn summarise_outputs(
             format,
         };
 
-        match platforms.entry(platform) {
-            Entry::Vacant(entry) => {
-                entry.insert(summary);
+        for target in targets {
+            match platforms.entry(target) {
+                Entry::Vacant(entry) => {
+                    entry.insert(summary.clone());
+                }
+                Entry::Occupied(entry) => tracing::warn!(
+                    "Skipping {format} in latest.json because {} is already used for {}",
+                    entry.get().format,
+                    entry.key()
+                ),
             }
-            Entry::Occupied(entry) => tracing::warn!(
-                "Skipping {format} in latest.json because {} is already used for {}",
-                entry.get().format,
-                entry.key()
-            ),
         }
     }
 
@@ -156,16 +159,21 @@ fn find_signature<'a>(path: &Path, signatures: &'a [PathBuf]) -> Option<&'a Path
         .map(PathBuf::as_path)
 }
 
-/// The key the updater uses to look up the target we are packaging for.
-fn platform(config: &Config) -> Option<String> {
-    let os = config.target_os()?;
-    let arch = match config.target_arch().ok()? {
-        "x86" => "i686",
-        "arm" => "armv7",
-        arch @ ("x86_64" | "aarch64") => arch,
-        _ => return None,
+/// The keys the updater uses to look up the target we are packaging for.
+/// Empty if the updater does not support the target.
+fn platforms_for_target(config: &Config) -> Vec<String> {
+    let (Some(os), Ok(arch)) = (config.target_os(), config.target_arch()) else {
+        return Vec::new();
     };
-    Some(format!("{os}-{arch}"))
+    let archs: &[&str] = match arch {
+        "x86" => &["i686"],
+        "arm" => &["armv7"],
+        "x86_64" => &["x86_64"],
+        "aarch64" => &["aarch64"],
+        "universal" => &["x86_64", "aarch64"],
+        _ => &[],
+    };
+    archs.iter().map(|arch| format!("{os}-{arch}")).collect()
 }
 
 fn artefact_url(endpoint: &Url, version: &str, path: &Path) -> crate::Result<Url> {
@@ -318,5 +326,21 @@ mod tests {
         config.version = String::new();
         config.endpoint = None;
         assert!(validate_version(&config).is_ok());
+    }
+
+    #[test]
+    fn universal_macos_is_used_for_both_architectures() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = config(dir.path(), "universal-apple-darwin");
+        let (archive, signature) = signed(dir.path(), "App.app.tar.gz");
+        let packages = [PackageOutput::new(PackageFormat::App, vec![archive])];
+
+        let summary = read(summarise_outputs(&config, &packages, &[signature]).unwrap());
+        let platforms = summary["platforms"].as_object().unwrap();
+        assert_eq!(
+            platforms.keys().collect::<Vec<_>>(),
+            ["macos-aarch64", "macos-x86_64"]
+        );
+        assert_eq!(platforms["macos-aarch64"], platforms["macos-x86_64"]);
     }
 }
