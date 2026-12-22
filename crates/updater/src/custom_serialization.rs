@@ -20,19 +20,31 @@ where
     Version::from_str(str.trim_start_matches('v')).map_err(Error::custom)
 }
 
-/// Deserialize UpdateFormat such that an unrecognised update format
-/// returns an Ok(None) rather than erroring out the whole process.
-pub fn parse_update_format<'de, D>(deserializer: D) -> Result<Option<UpdateFormat>, D::Error>
+/// Leaves out platforms with a format this updater does not know,
+/// so they do not prevent the other platforms from being updated.
+fn parse_platforms<'de, D>(
+    deserializer: D,
+) -> std::result::Result<Option<HashMap<String, ReleaseManifestPlatform>>, D::Error>
 where
-    D: serde::Deserializer<'de>,
+    D: Deserializer<'de>,
 {
-    let update_format = UpdateFormat::deserialize(deserializer);
+    let Some(values) = Option::<HashMap<String, serde_json::Value>>::deserialize(deserializer)?
+    else {
+        return Ok(None);
+    };
 
-    if let Err(err) = &update_format {
-        log::warn!("Unknown updater format: {:?}", err);
+    let mut platforms = HashMap::with_capacity(values.len());
+    for (target, value) in values {
+        if let Some(format) = value.get("format").filter(|format| format.is_string()) {
+            if let Err(err) = UpdateFormat::deserialize(format) {
+                log::warn!("ignoring platform `{target}` with format {format}: {err}");
+                continue;
+            }
+        }
+        let platform = serde_json::from_value(value).map_err(Error::custom)?;
+        platforms.insert(target, platform);
     }
-
-    Ok(update_format.ok())
+    Ok(Some(platforms))
 }
 
 impl<'de> Deserialize<'de> for UpdateFormat {
@@ -68,6 +80,7 @@ impl<'de> Deserialize<'de> for RemoteRelease {
             version: Version,
             notes: Option<String>,
             pub_date: Option<String>,
+            #[serde(default, deserialize_with = "parse_platforms")]
             platforms: Option<HashMap<String, ReleaseManifestPlatform>>,
             // dynamic platform response
             url: Option<Url>,
@@ -102,11 +115,9 @@ impl<'de> Deserialize<'de> for RemoteRelease {
                     signature: release.signature.ok_or_else(|| {
                         Error::custom("the `signature` field was not set on the updater response")
                     })?,
-                    // We don't want a partial ReleaseManifestPlatform for a Dynamic updater response,
-                    // even though the type says we could
-                    format: Some(release.format.ok_or_else(|| {
+                    format: release.format.ok_or_else(|| {
                         Error::custom("the `format` field was not set on the updater response")
-                    })?),
+                    })?,
                 })
             },
         })
