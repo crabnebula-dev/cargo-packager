@@ -259,6 +259,9 @@ pub enum Error {
     /// Failed to enumerate registry keys.
     #[error("failed to enumerate registry keys")]
     FailedToEnumerateRegKeys,
+    /// The app version is not valid semver, which the updater requires.
+    #[error("`endpoint` requires `version` to be valid semver but it is `{0}`: {1}")]
+    InvalidEndpointVersion(String, semver::Error),
     /// Url parsing errors.
     #[error(transparent)]
     UrlParse(#[from] url::ParseError),

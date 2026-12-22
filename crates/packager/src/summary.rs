@@ -47,6 +47,8 @@ pub fn summarise_outputs(
         return Ok(None);
     };
 
+    validate_version(config)?;
+
     let mut platforms = BTreeMap::new();
 
     for package in packages {
@@ -123,6 +125,16 @@ pub fn summarise_outputs(
         .map_err(|e| Error::IoWithPath(path.clone(), e))?;
 
     Ok(Some(path))
+}
+
+/// The updater rejects a `latest.json` whose version is not valid semver.
+pub(crate) fn validate_version(config: &Config) -> crate::Result<()> {
+    if config.endpoint.is_some() {
+        // the updater also accepts a leading `v`
+        semver::Version::parse(config.version.trim_start_matches('v'))
+            .map_err(|e| Error::InvalidEndpointVersion(config.version.clone(), e))?;
+    }
+    Ok(())
 }
 
 fn is_supported_by_updater(format: PackageFormat) -> bool {
@@ -287,5 +299,24 @@ mod tests {
 
         let summary = read(summarise_outputs(&config, &packages, &[nsis_sig, wix_sig]).unwrap());
         assert_eq!(summary["platforms"]["windows-i686"]["format"], "nsis");
+    }
+
+    #[test]
+    fn requires_a_semver_version_with_endpoint() {
+        let mut config = config(Path::new(""), "x86_64-unknown-linux-gnu");
+        for version in ["", "1.0"] {
+            config.version = version.into();
+            assert!(matches!(
+                crate::package(&config),
+                Err(Error::InvalidEndpointVersion(v, _)) if v == version
+            ));
+        }
+
+        config.version = "v1.0.0".into();
+        assert!(validate_version(&config).is_ok());
+
+        config.version = String::new();
+        config.endpoint = None;
+        assert!(validate_version(&config).is_ok());
     }
 }
