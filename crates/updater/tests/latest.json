@@ -9,7 +9,7 @@
       "format": "nsis"
     },
     "macos-aarch64": {
-      "url": "https://github.com/UniFlyApp/UniFlyV5/releases/download/v5.6.1/UniFly.app",
+      "url": "https://github.com/UniFlyApp/UniFlyV5/releases/download/v5.6.1/UniFly.app.tar.gz",
       "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIGNhcmdvLXBhY2thZ2VyIHNlY3JldCBrZXkKUlVUK2NFaGg4dm1UN01KUVV4UGZiN1k2cENyU05nY1VkNkZPaW5QME5XWW5GTWpzVUlWTE9jQjV4M0s3eE1wZW14VGw5ZkJLemoxNXN2YWM2Y3c5MmFieWhydURwSTVFN0F3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzc3NjMyNDc4CWZpbGU6VW5pRmx5LmFwcC50YXIuZ3oKVktWWmxkQ3RIbW5qbTB5N0xjQzhpQmt3NlBjVXNOS0NvYWYrTm5UQTl4U29naDJzVjBCSC92MXEyTnhKM2xkZTVNaEltbkF1cmxYcDFRN3R6TDBMQWc9PQo=",
       "format": "app"
     },

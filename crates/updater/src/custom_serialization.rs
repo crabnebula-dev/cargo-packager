@@ -126,14 +126,29 @@ impl<'de> Deserialize<'de> for RemoteRelease {
 
 #[cfg(test)]
 mod tests {
-    use crate::RemoteRelease;
+    use crate::{RemoteRelease, UpdateFormat};
 
     #[test]
-    fn test() {
-        let res = serde_json::from_str(include_str!("../tests/latest.json")).unwrap();
-        let out = serde_json::from_value::<RemoteRelease>(res);
+    fn ignores_platforms_with_unknown_formats() {
+        let release: RemoteRelease =
+            serde_json::from_str(include_str!("../tests/latest.json")).unwrap();
 
-        dbg!(&out);
-        out.expect("failed to deserialize");
+        // pacman is not supported by the updater
+        assert!(release.format("linux-x86_64").is_err());
+        assert!(matches!(
+            release.format("macos-aarch64"),
+            Ok(UpdateFormat::App)
+        ));
+        for target in ["windows-x86_64", "windows-i686"] {
+            assert!(matches!(release.format(target), Ok(UpdateFormat::Nsis)));
+        }
+    }
+
+    #[test]
+    fn rejects_platforms_without_a_format() {
+        let release = serde_json::from_str::<RemoteRelease>(
+            r#"{"version":"1.0.0","platforms":{"linux-x86_64":{"url":"https://example.com/app","signature":"sig"}}}"#,
+        );
+        assert!(release.is_err());
     }
 }
