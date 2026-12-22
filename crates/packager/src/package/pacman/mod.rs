@@ -64,7 +64,8 @@ pub(crate) fn package(ctx: &Context) -> crate::Result<Vec<PathBuf>> {
 ///
 /// `vercmp` only sorts a pre-release before its final release when the letters
 /// follow the version without a separator (`1.0.0beta.1` < `1.0.0` < `1.0.0_beta.1`).
-/// A numeric pre-release can't be joined that way (`1.0.0-1` would become `1.0.01`).
+/// A numeric pre-release can't be joined that way (`1.0.0-1` would become `1.0.01`),
+/// so it is written as `1.0.0_1` and still sorts after the final release.
 fn pacman_version(version: &str) -> String {
     match semver::Version::parse(version) {
         Ok(v) if v.pre.starts_with(|c: char| c.is_ascii_alphabetic()) => {
