@@ -256,7 +256,7 @@ pub fn sign_outputs_with_version(
                 path
             };
 
-            let (sig_file, sig) = sign::sign_file_with_version(config, path, version)?;
+            let sig_file = sign::sign_file_with_version(config, path, version)?;
 
             // Add signature to package summary
             if let Some(summary) = &mut package.summary {
@@ -264,7 +264,9 @@ pub fn sign_outputs_with_version(
                     summary.platform,
                     "setting the signature of this packages' output summary (for latest.json)"
                 );
-                summary.signature = Some(sig);
+                let signature = std::fs::read_to_string(&sig_file)
+                    .map_err(|e| Error::IoWithPath(sig_file.clone(), e))?;
+                summary.signature = Some(signature);
             }
 
             signatures.push(sig_file);
