@@ -60,6 +60,32 @@ pub(crate) fn package(ctx: &Context) -> crate::Result<Vec<PathBuf>> {
     Ok(vec![pkg_path])
 }
 
+/// Converts a version into a valid pacman `pkgver`, which cannot contain hyphens.
+///
+/// `vercmp` only sorts a pre-release before its final release when the letters
+/// follow the version without a separator (`1.0.0beta.1` < `1.0.0` < `1.0.0_beta.1`).
+/// A numeric pre-release can't be joined that way (`1.0.0-1` would become `1.0.01`),
+/// so it is written as `1.0.0_1` and still sorts after the final release.
+fn pacman_version(version: &str) -> String {
+    match semver::Version::parse(version) {
+        Ok(v) if v.pre.starts_with(|c: char| c.is_ascii_alphabetic()) => {
+            let mut pkgver = format!(
+                "{}.{}.{}{}",
+                v.major,
+                v.minor,
+                v.patch,
+                v.pre.as_str().replace('-', ".")
+            );
+            if !v.build.is_empty() {
+                pkgver.push('+');
+                pkgver.push_str(&v.build.as_str().replace('-', "_"));
+            }
+            pkgver
+        }
+        _ => version.replace('-', "_"),
+    }
+}
+
 /// Generates the pacman PKGBUILD file.
 /// For more information about the format of this file, see
 /// <https://wiki.archlinux.org/title/PKGBUILD>
@@ -76,8 +102,7 @@ fn generate_pkgbuild_file(
         writeln!(file, "# Maintainer: {}", authors.join(", "))?;
     }
     writeln!(file, "pkgname={}", AsKebabCase(&config.product_name))?;
-    // Arch pkgver cannot contain hyphens
-    writeln!(file, "pkgver={}", config.version.replace('-', "_"))?;
+    writeln!(file, "pkgver={}", pacman_version(&config.version))?;
     writeln!(file, "pkgrel=1")?;
     writeln!(file, "epoch=")?;
     writeln!(
@@ -210,6 +235,36 @@ mod tests {
             .status()
             .unwrap();
         assert!(status.success(), "bash -n failed on PKGBUILD:\n{content}");
+    }
+
+    #[test]
+    fn generate_pkgbuild_prerelease_pkgver() {
+        let dir = tempfile::tempdir().unwrap();
+        let pkg_path = dir.path().join("my-app_1.0.0_x86_64.tar.gz");
+        fs::write(&pkg_path, b"dummy archive").unwrap();
+        let pkgbuild_path = dir.path().join("PKGBUILD");
+
+        for (version, expected) in [
+            ("1.0.0", "1.0.0"),
+            ("1.0.0-beta.1", "1.0.0beta.1"),
+            ("1.0.0-rc-1", "1.0.0rc.1"),
+            ("1.0.0-rc.1+build-5", "1.0.0rc.1+build_5"),
+            ("1.0.0+build-5", "1.0.0+build_5"),
+            ("1.0.0-1", "1.0.0_1"),
+            ("not-semver", "not_semver"),
+        ] {
+            let mut config = Config::default();
+            config.product_name = "My App".into();
+            config.version = version.into();
+
+            generate_pkgbuild_file(&config, "x86_64", &pkgbuild_path, &pkg_path).unwrap();
+
+            let content = fs::read_to_string(&pkgbuild_path).unwrap();
+            assert!(
+                content.lines().any(|l| l == format!("pkgver={expected}")),
+                "expected pkgver={expected} for {version}:\n{content}"
+            );
+        }
     }
 
     #[test]

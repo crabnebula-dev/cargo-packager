@@ -971,7 +971,7 @@
           }
         },
         "source": {
-          "description": "Source of the package to be stored at PKGBUILD.\nPKGBUILD is a bash script, so version can be referred as ${pkgver}",
+          "description": "Source of the package to be stored at PKGBUILD.\nPKGBUILD is a bash script, so version can be referred as ${pkgver}\n\nNote that for pre-releases `${pkgver}` differs from the configured version,\nwhich is the one used in the package file name:\n`1.0.0-beta.1` becomes `1.0.0beta.1`, since pacman does not allow hyphens.",
           "type": [
             "array",
             "null"
