@@ -10,10 +10,18 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use serde::Serialize;
 use url::Url;
 
 use crate::{util::PathExt, Config, Error, PackageFormat, PackageOutput};
+
+/// Everything except the characters that never need encoding in a URL.
+const ENCODE_SET: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
 
 #[derive(Debug, Serialize)]
 struct Summary<'a> {
@@ -181,14 +189,16 @@ fn artefact_url(endpoint: &Url, version: &str, path: &Path) -> crate::Result<Url
         .file_name()
         .ok_or_else(|| Error::FailedToExtractFilename(path.to_path_buf()))?
         .to_string_lossy();
+    let artefact = utf8_percent_encode(&artefact, ENCODE_SET).to_string();
+    let version = utf8_percent_encode(version, ENCODE_SET).to_string();
 
     endpoint
         .to_string()
         // url::Url automatically url-encodes the path components
-        .replace("%7B%7Bversion%7D%7D", version)
+        .replace("%7B%7Bversion%7D%7D", &version)
         .replace("%7B%7Bartefact%7D%7D", &artefact)
         // but not query parameters
-        .replace("{{version}}", version)
+        .replace("{{version}}", &version)
         .replace("{{artefact}}", &artefact)
         .parse()
         .map_err(Into::into)
@@ -342,5 +352,26 @@ mod tests {
             ["macos-aarch64", "macos-x86_64"]
         );
         assert_eq!(platforms["macos-aarch64"], platforms["macos-x86_64"]);
+    }
+
+    #[test]
+    fn encodes_url_values() {
+        let path = Path::new("C# Tool & More_1.0.0+1.exe");
+
+        let endpoint = "https://example.com/v{{version}}/{{artefact}}"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            artefact_url(&endpoint, "1.0.0+1", path).unwrap().as_str(),
+            "https://example.com/v1.0.0%2B1/C%23%20Tool%20%26%20More_1.0.0%2B1.exe"
+        );
+
+        let endpoint = "https://example.com/?v={{version}}&file={{artefact}}"
+            .parse()
+            .unwrap();
+        assert_eq!(
+            artefact_url(&endpoint, "1.0.0+1", path).unwrap().as_str(),
+            "https://example.com/?v=1.0.0%2B1&file=C%23%20Tool%20%26%20More_1.0.0%2B1.exe"
+        );
     }
 }
