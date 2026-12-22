@@ -193,7 +193,7 @@ use reqwest::{
     StatusCode,
 };
 use semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     io::{Cursor, Read},
@@ -213,7 +213,7 @@ pub use semver;
 pub use url;
 
 /// Install modes for the Windows update.
-#[derive(Debug, PartialEq, Eq, Clone, Default, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Clone, Default, Deserialize, Serialize)]
 pub enum WindowsUpdateInstallMode {
     /// Specifies there's a basic UI during the installation process, including a final dialog box at the end.
     BasicUi,
@@ -246,7 +246,7 @@ impl WindowsUpdateInstallMode {
 }
 
 /// The updater configuration for Windows.
-#[derive(Debug, Default, PartialEq, Eq, Clone, Deserialize)]
+#[derive(Debug, Default, PartialEq, Eq, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowsConfig {
     /// Additional arguments given to the NSIS or WiX installer.
@@ -256,7 +256,7 @@ pub struct WindowsConfig {
 }
 
 /// Updater configuration.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
     /// The updater endpoints.
@@ -287,7 +287,7 @@ pub struct Config {
 }
 
 /// Supported update format
-#[derive(Debug, Copy, Clone)]
+#[derive(Debug, Serialize, Copy, Clone)]
 pub enum UpdateFormat {
     /// The NSIS installer (.exe).
     Nsis,
@@ -315,7 +315,7 @@ impl std::fmt::Display for UpdateFormat {
 }
 
 /// Information about a release
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 pub struct ReleaseManifestPlatform {
     /// Download URL for the platform
     pub url: Url,
@@ -326,7 +326,7 @@ pub struct ReleaseManifestPlatform {
 }
 
 /// Information about a release data.
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Deserialize, Serialize, Clone)]
 #[serde(untagged)]
 pub enum RemoteReleaseData {
     /// Dynamic release data based on the platform the update has been requested from.
