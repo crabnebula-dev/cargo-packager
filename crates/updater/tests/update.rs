@@ -268,12 +268,22 @@ fn update_app() {
             .created()
             .unwrap();
 
+        // use a dedicated temp directory to check that the installer doesn't stay there
+        #[cfg(windows)]
+        let temp_dir = {
+            let dir = root_dir.join("target/debug/updater-temp");
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).expect("failed to create temp directory");
+            dunce::simplified(&dir).to_path_buf()
+        };
+
         // run initial app
-        Command::new(&app)
-            // This is read by the updater app test
-            .env("UPDATER_FORMAT", format.name())
-            .status()
-            .expect("failed to start initial app");
+        let mut command = Command::new(&app);
+        // This is read by the updater app test
+        command.env("UPDATER_FORMAT", format.name());
+        #[cfg(windows)]
+        command.env("TMP", &temp_dir).env("TEMP", &temp_dir);
+        command.status().expect("failed to start initial app");
 
         // wait until the update is finished and the new version has been installed
         // before starting another updater test, this is because we use the same starting binary
@@ -310,6 +320,23 @@ fn update_app() {
                 panic!("updater test timedout and couldn't verify the update has happened")
             }
             std::thread::sleep(std::time::Duration::from_secs(5));
+        }
+
+        // the installer is deleted right after it exits
+        #[cfg(windows)]
+        {
+            let is_installer = |p: &Path| p.extension().is_some_and(|e| e == "exe" || e == "msi");
+            let mut counter = 0;
+            while fs::read_dir(&temp_dir)
+                .expect("failed to read temp directory")
+                .any(|entry| is_installer(&entry.unwrap().path()))
+            {
+                counter += 1;
+                if counter == 10 {
+                    panic!("the {} installer was not deleted", format.name())
+                }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
         }
 
         // force a new build of the updater app test
