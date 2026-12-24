@@ -1015,15 +1015,19 @@ impl Update {
                 ]
                 .concat();
 
-                // Run the installer
+                // Run the installer, then delete it whether or not the install succeeded.
+                // `Start-Process -Wait` would also wait for the app relaunched by the installer.
                 let mut cmd = Command::new(powershell_path);
                 cmd.creation_flags(CREATE_NO_WINDOW)
                     .args(["-NoProfile", "-WindowStyle", "Hidden"])
-                    .args(["Start-Process"])
-                    .arg(installer_path);
+                    .args(["$installer", "=", "Start-Process", "-PassThru"])
+                    .arg(&installer_path);
                 if !installer_args.is_empty() {
                     cmd.arg("-ArgumentList").arg(installer_args.join(", "));
                 }
+                cmd.arg("; $installer.WaitForExit();")
+                    .args(["Remove-Item", "-Force", "-LiteralPath"])
+                    .arg(installer_path);
                 cmd.spawn().expect("installer failed to start");
 
                 std::process::exit(0);
@@ -1035,6 +1039,11 @@ impl Update {
                     current_exe_arg.push("\"");
                     current_exe_arg.push(current_exe()?);
                     current_exe_arg.push("\"");
+
+                    let mut remove_path = std::ffi::OsString::new();
+                    remove_path.push("\"");
+                    remove_path.push(&path);
+                    remove_path.push("\";");
 
                     let mut mis_path = std::ffi::OsString::new();
                     mis_path.push("\"\"\"");
@@ -1062,7 +1071,8 @@ impl Update {
                     ]
                     .concat();
 
-                    // run the installer and relaunch the application
+                    // run the installer, delete it whether or not the install succeeded
+                    // and relaunch the application
                     let powershell_install_res = Command::new(powershell_path)
                         .creation_flags(CREATE_NO_WINDOW)
                         .args(["-NoProfile", "-WindowStyle", "Hidden"])
@@ -1076,6 +1086,8 @@ impl Update {
                         .arg("/i,")
                         .arg(&mis_path)
                         .arg(format!(", {}, /promptrestart;", installer_args.join(", ")))
+                        .args(["Remove-Item", "-Force", "-LiteralPath"])
+                        .arg(remove_path)
                         .arg("Start-Process")
                         .arg(current_exe_arg)
                         .spawn();
