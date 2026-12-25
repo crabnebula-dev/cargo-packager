@@ -81,13 +81,14 @@ pub(crate) fn package(ctx: &Context) -> crate::Result<Vec<PathBuf>> {
 
     // if binary file name contains spaces, we must change it to kebab-case
     if main_binary_name.contains(' ') {
-        let main_binary = config.main_binary_mut()?;
+        let main_binary_path = config.binary_path(config.main_binary()?);
 
         let main_binary_name_kebab = heck::AsKebabCase(main_binary_name).to_string();
         let new_path = intermediates_path.join(&main_binary_name_kebab);
-        fs::copy(&main_binary.path, &new_path)?;
+        fs::copy(&main_binary_path, &new_path)
+            .map_err(|e| Error::CopyFile(main_binary_path, new_path.clone(), e))?;
 
-        main_binary.path = new_path;
+        config.main_binary_mut()?.path = new_path;
     }
 
     // generate the deb binary name
@@ -220,4 +221,28 @@ pub(crate) fn package(ctx: &Context) -> crate::Result<Vec<PathBuf>> {
         .map_err(crate::Error::AppImageScriptFailed)?;
 
     Ok(vec![appimage_path])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::Binary, Config};
+
+    #[test]
+    fn main_binary_with_spaces_is_resolved_from_binaries_dir() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("My App"), "").unwrap();
+
+        let mut config = Config::default();
+        config.out_dir = dir.path().join("out");
+        config.binaries_dir = Some(dir.path().into());
+        config.binaries = vec![Binary::new("My App").main(true)];
+        // fails right after copying the binary, before downloading any tool
+        config.target_triple = Some("unknown".into());
+
+        let ctx = Context::new(&config).unwrap();
+        let err = package(&ctx).unwrap_err();
+        assert!(matches!(err, Error::UnexpectedTargetTriple(_)), "{err}");
+        assert!(ctx.intermediates_path.join("my-app").exists());
+    }
 }
