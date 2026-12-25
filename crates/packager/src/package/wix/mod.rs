@@ -343,6 +343,11 @@ struct MergeModule<'a> {
     path: &'a PathBuf,
 }
 
+fn is_rtf(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("rtf"))
+}
+
 fn clear_env_for_wix(cmd: &mut Command) {
     cmd.env_clear();
     let required_vars: Vec<std::ffi::OsString> =
@@ -531,8 +536,11 @@ fn build_wix_app_installer(ctx: &Context, wix_path: &Path) -> crate::Result<Vec<
     }
 
     if let Some(license) = &config.license_file {
-        if license.ends_with(".rtf") {
-            data.insert("license", to_json(license));
+        if is_rtf(license) {
+            // light.exe runs in the intermediates directory, so the path has to be absolute
+            let canonicalized =
+                dunce::canonicalize(license).map_err(|e| Error::IoWithPath(license.clone(), e))?;
+            data.insert("license", to_json(canonicalized));
         } else {
             let license_contents =
                 fs::read_to_string(license).map_err(|e| Error::IoWithPath(license.clone(), e))?;
@@ -794,4 +802,19 @@ pub(crate) fn package(ctx: &Context) -> crate::Result<Vec<PathBuf>> {
     }
 
     build_wix_app_installer(ctx, &wix_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_rtf_licenses_by_extension() {
+        for path in ["LICENSE.rtf", "legal/eula.RTF"] {
+            assert!(is_rtf(Path::new(path)), "{path}");
+        }
+        for path in ["LICENSE", "LICENSE.txt", "rtf", "LICENSE.rtf.txt"] {
+            assert!(!is_rtf(Path::new(path)), "{path}");
+        }
+    }
 }
