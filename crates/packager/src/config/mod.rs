@@ -1837,6 +1837,8 @@ impl Config {
             "arm"
         } else if target.starts_with("aarch64") {
             "aarch64"
+        } else if target.starts_with("riscv64") {
+            "riscv64"
         } else if target.starts_with("universal") {
             "universal"
         } else {
@@ -2090,4 +2092,18 @@ fn sanitize_path<P: AsRef<Path>>(path: P) -> PathBuf {
 
 fn default_true() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_arch_supports_riscv64() {
+        let config = Config {
+            target_triple: Some("riscv64gc-unknown-linux-gnu".into()),
+            ..Default::default()
+        };
+        assert_eq!(config.target_arch().unwrap(), "riscv64");
+    }
 }

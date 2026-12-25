@@ -60,7 +60,7 @@ pub enum Error {
     #[error("Unexpected target triple: {0}")]
     UnexpectedTargetTriple(String),
     /// Unsupported architecture.
-    #[error("Unsupported architecture for \"{0}\" target triple: {0}")]
+    #[error("Unsupported architecture for \"{0}\" target triple: {1}")]
     UnsupportedArch(String, String),
     /// Could not find the main binary in list of provided binaries.
     #[error("Could not find the main binary in list of provided binaries")]
