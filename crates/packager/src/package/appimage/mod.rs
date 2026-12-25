@@ -94,6 +94,8 @@ pub(crate) fn package(ctx: &Context) -> crate::Result<Vec<PathBuf>> {
     let (arch, linuxdeploy_arch) = match config.target_arch()? {
         "x86" => ("i686", "i386"),
         "arm" => ("armhf", "arm"),
+        // there are no AppRun and linuxdeploy builds for riscv64
+        "riscv64" => return Err(Error::UnsupportedArch("appimage".into(), "riscv64".into())),
         other => (other, other),
     };
 
@@ -220,4 +222,25 @@ pub(crate) fn package(ctx: &Context) -> crate::Result<Vec<PathBuf>> {
         .map_err(crate::Error::AppImageScriptFailed)?;
 
     Ok(vec![appimage_path])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{config::Binary, Config, PackageFormat};
+
+    #[test]
+    fn riscv64_is_reported_as_unsupported() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = Config::default();
+        config.product_name = "app".into();
+        config.out_dir = dir.path().into();
+        config.binaries = vec![Binary::new("app").main(true)];
+        config.target_triple = Some("riscv64gc-unknown-linux-gnu".into());
+        config.formats = Some(vec![PackageFormat::AppImage]);
+
+        let err = crate::package(&config).unwrap_err();
+        assert!(matches!(err, Error::UnsupportedArch(..)), "{err}");
+        assert!(err.to_string().ends_with("riscv64"), "{err}");
+    }
 }

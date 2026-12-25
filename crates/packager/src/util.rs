@@ -102,10 +102,19 @@ pub fn target_triple() -> crate::Result<String> {
                 "armv7".into()
             } else if cfg!(target_arch = "aarch64") {
                 "aarch64".into()
+            } else if cfg!(target_arch = "riscv64") {
+                "riscv64".into()
             } else {
                 return Err(crate::Error::Architecture);
             }
         }
+    };
+
+    // the arch in the target triple is `riscv64gc`, while its `target_arch` is `riscv64`
+    let arch = if arch == "riscv64" {
+        "riscv64gc".into()
+    } else {
+        arch
     };
 
     let os = if cfg!(target_os = "linux") {
