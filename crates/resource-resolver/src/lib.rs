@@ -101,14 +101,19 @@ pub fn resources_dir(package_format: PackageFormat) -> Result<PathBuf> {
             let appdir = std::env::var_os("APPDIR").ok_or(Error::AppDirNotFound)?;
 
             // validate that we're actually running on an AppImage
-            // an AppImage is mounted to `/$TEMPDIR/.mount_${appPrefix}${hash}`
+            // an AppImage is mounted to `/$TEMPDIR/.mount_${appPrefix}${hash}`, or extracted to
+            // `/$TEMPDIR/appimage_extracted_${hash}` when it runs without FUSE (`--appimage-extract-and-run`)
             // see https://github.com/AppImage/AppImageKit/blob/1681fd84dbe09c7d9b22e13cdb16ea601aa0ec47/src/runtime.c#L501
             // note that it is safe to use `std::env::current_exe` here since we just loaded an AppImage.
             let is_temp = std::env::current_exe()
                 .map(|p| {
-                    p.display()
-                        .to_string()
-                        .starts_with(&format!("{}/.mount_", std::env::temp_dir().display()))
+                    let exe = p.display().to_string();
+                    // the path of the running executable has no symlinks, unlike `$TMPDIR`
+                    let temp_dir = std::env::temp_dir();
+                    let temp_dir = temp_dir.canonicalize().unwrap_or(temp_dir);
+                    let temp_dir = temp_dir.display();
+                    exe.starts_with(&format!("{temp_dir}/.mount_"))
+                        || exe.starts_with(&format!("{temp_dir}/appimage_extracted_"))
                 })
                 .unwrap_or(true);
 
