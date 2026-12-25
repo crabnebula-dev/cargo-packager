@@ -173,9 +173,15 @@ fn load_configs_from_cargo_workspace(cli: &super::Cli) -> Result<Vec<(Option<Pat
                 let author = package
                     .authors
                     .first()
+                    // drop the email from `Name <email>`
                     .map(|a| {
-                        let a = a.replace(['_', ' ', '.'], "-").to_lowercase();
-                        a.strip_suffix('_').map(ToString::to_string).unwrap_or(a)
+                        a.split_once('<')
+                            .map_or(a.as_str(), |(name, _)| name.trim_end())
+                    })
+                    .filter(|name| name.contains(|c: char| c.is_ascii_alphanumeric()))
+                    .map(|name| {
+                        name.replace(|c: char| !c.is_ascii_alphanumeric(), "-")
+                            .to_lowercase()
                     })
                     .unwrap_or_else(|| format!("{}-author", package.name));
                 config
@@ -396,6 +402,36 @@ mod tests {
             let out_dir = &configs[0].1.out_dir;
             assert!(out_dir.ends_with(expected), "{profile}: {out_dir:?}");
             assert_eq!(configs[0].1.binaries_dir.as_ref(), Some(out_dir));
+        }
+    }
+
+    #[test]
+    fn default_identifier_only_uses_allowed_characters() {
+        use clap::Parser;
+
+        let dir = tempfile::tempdir().unwrap();
+        let manifest = dir.path().join("Cargo.toml");
+        fs::create_dir(dir.path().join("src")).unwrap();
+        fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+        let cli = crate::cli::Cli::parse_from(["--manifest-path".as_ref(), manifest.as_os_str()]);
+
+        for (authors, expected) in [
+            ("", "com.my-app-author.my-app"),
+            (r#""CrabNebula Ltd.""#, "com.crabnebula-ltd-.my-app"),
+            (r#""John Doe <john@example.com>""#, "com.john-doe.my-app"),
+            (r#""José Pérez""#, "com.jos--p-rez.my-app"),
+            (r#""山田太郎""#, "com.my-app-author.my-app"),
+            (r#""<john@example.com>""#, "com.my-app-author.my-app"),
+        ] {
+            fs::write(
+                &manifest,
+                format!("[package]\nname = \"my-app\"\nversion = \"0.1.0\"\nauthors = [{authors}]\n\n[package.metadata.packager]\n"),
+            )
+            .unwrap();
+
+            let configs = load_configs_from_cargo_workspace(&cli).unwrap();
+
+            assert_eq!(configs[0].1.identifier(), expected, "authors: [{authors}]");
         }
     }
 
