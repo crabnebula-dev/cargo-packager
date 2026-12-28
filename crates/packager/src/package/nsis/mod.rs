@@ -672,4 +672,22 @@ mod tests {
             assert!(script.contains(&format!(r#"!insertmacro APP_UNASSOCIATE "{ext}" "{name}""#)));
         }
     }
+
+    #[test]
+    fn uninstaller_checks_deep_link_command_at_runtime() {
+        let data = BTreeMap::from([("deep_link_protocols", to_json(["foo", "bar"]))]);
+
+        let script = installer_template(None)
+            .unwrap()
+            .render("installer.nsi", &data)
+            .unwrap();
+        let lines: Vec<_> = script.lines().map(str::trim).collect();
+
+        for protocol in ["foo", "bar"] {
+            let delete = format!(r#"DeleteRegKey SHCTX "Software\Classes\{protocol}""#);
+            let i = lines.iter().position(|l| *l == delete).unwrap();
+            assert!(lines[i - 1].starts_with("${If} $R7 =="), "{}", lines[i - 1]);
+            assert_eq!(lines[i + 1], "${EndIf}");
+        }
+    }
 }
